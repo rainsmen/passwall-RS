@@ -1,0 +1,9 @@
+[package]
+name = "pw-net"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+pw-model = { path = "../pw-model" }
+serde.workspace = true
+thiserror.workspace = true

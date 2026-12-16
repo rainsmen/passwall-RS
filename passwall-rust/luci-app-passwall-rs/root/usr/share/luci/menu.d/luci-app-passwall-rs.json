@@ -1,0 +1,60 @@
+{
+	"admin/services/passwall-rs": {
+		"title": "PassWall Rust",
+		"order": 2,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-passwall-rs" ]
+		}
+	},
+	"admin/services/passwall-rs/overview": {
+		"title": "Overview & Settings",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "passwall-rs/overview"
+		}
+	},
+	"admin/services/passwall-rs/nodes": {
+		"title": "Node List",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "passwall-rs/nodes"
+		}
+	},
+	"admin/services/passwall-rs/subscriptions": {
+		"title": "Subscriptions",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "passwall-rs/subscriptions"
+		}
+	},
+	"admin/services/passwall-rs/rules": {
+		"title": "Rules",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "passwall-rs/rules"
+		}
+	},
+	"admin/services/passwall-rs/components": {
+		"title": "Components",
+		"order": 5,
+		"action": {
+			"type": "view",
+			"path": "passwall-rs/components"
+		}
+	},
+	"admin/services/passwall-rs/logs": {
+		"title": "Logs",
+		"order": 6,
+		"action": {
+			"type": "view",
+			"path": "passwall-rs/logs"
+		}
+	}
+}

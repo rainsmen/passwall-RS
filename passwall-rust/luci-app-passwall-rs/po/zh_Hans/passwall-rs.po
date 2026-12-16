@@ -1,0 +1,100 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+
+msgid "Overview & Settings"
+msgstr "概览与设置"
+
+msgid "Node List"
+msgstr "节点列表"
+
+msgid "Subscriptions"
+msgstr "节点订阅"
+
+msgid "Rules"
+msgstr "分流与规则"
+
+msgid "Components"
+msgstr "组件管理"
+
+msgid "Logs"
+msgstr "运行日志"
+
+msgid "Runtime Status"
+msgstr "运行状态"
+
+msgid "Basic Settings"
+msgstr "基础设置"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Conflict Detected: "
+msgstr "检测到服务冲突："
+
+msgid "Daemon Version / Memory"
+msgstr "守护进程版本 / 内存"
+
+msgid "Last Reload Time"
+msgstr "最近重载耗时"
+
+msgid "Managed Processes"
+msgstr "托管子进程"
+
+msgid "Auto-start on Boot"
+msgstr "开机自启"
+
+msgid "Active Proxy Node"
+msgstr "当前代理节点"
+
+msgid "TCP Proxy Way"
+msgstr "TCP 转发方式"
+
+msgid "DNS Core Mode"
+msgstr "DNS 核心模式"
+
+msgid "Remote DNS Protocol"
+msgstr "远程 DNS 协议"
+
+msgid "Remote DNS DoH"
+msgstr "远程 DoH 地址"
+
+msgid "Save & Start"
+msgstr "保存并启动"
+
+msgid "Reload"
+msgstr "重载"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Import from PassWall UCI"
+msgstr "从旧版 PassWall 导入"
+
+msgid "TCP Ping All"
+msgstr "批量 TCP 测速"
+
+msgid "Import Share Links"
+msgstr "导入分享链接"
+
+msgid "Tachyon Build Variant"
+msgstr "Tachyon 构建变体"
+
+msgid "Tachyon Include Pre-release (Beta)"
+msgstr "Tachyon 包含预发布版（Beta）"
+
+msgid "Light (Router slim build)"
+msgstr "Light（路由器精简版）"
+
+msgid "Standard (Full build)"
+msgstr "Standard（标准完整版）"
+
+msgid "Perf (High-performance build)"
+msgstr "Perf（高性能版）"
+
+msgid "Runtime Logs"
+msgstr "运行日志"

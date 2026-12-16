@@ -1,0 +1,201 @@
+use pw_core::{CoreRunRequest, adapter_for};
+use pw_model::{Node, StoreSnapshot};
+use serde::{Deserialize, Serialize};
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+use tokio::net::TcpStream;
+use tokio::process::Command;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PingResult {
+    pub node_id: String,
+    pub ok: bool,
+    pub rtt_ms: Option<u64>,
+    pub status_code: Option<u16>,
+    pub error: Option<String>,
+}
+
+/// Concurrent pure-Rust TCP ping across a slice of nodes.
+pub async fn tcp_ping_nodes(nodes: &[Node], timeout_ms: u64) -> Vec<PingResult> {
+    let mut handles = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let id = node.id.clone();
+        let addr = node.address.clone();
+        let port = node.port;
+        handles.push(tokio::spawn(async move {
+            let start = Instant::now();
+            let target = format!("{addr}:{port}");
+            match tokio::time::timeout(Duration::from_millis(timeout_ms), TcpStream::connect(&target)).await {
+                Ok(Ok(_)) => PingResult {
+                    node_id: id,
+                    ok: true,
+                    rtt_ms: Some(start.elapsed().as_millis() as u64),
+                    status_code: None,
+                    error: None,
+                },
+                Ok(Err(e)) => PingResult {
+                    node_id: id,
+                    ok: false,
+                    rtt_ms: None,
+                    status_code: None,
+                    error: Some(e.to_string()),
+                },
+                Err(_) => PingResult {
+                    node_id: id,
+                    ok: false,
+                    rtt_ms: None,
+                    status_code: None,
+                    error: Some("timeout".into()),
+                },
+            }
+        }));
+    }
+
+    let mut out = Vec::with_capacity(handles.len());
+    for h in handles {
+        if let Ok(res) = h.await {
+            out.push(res);
+        }
+    }
+    out
+}
+
+/// Real URL latency test for a node: spawns a temporary local SOCKS instance via its CoreAdapter,
+/// probes `probe_url` via `curl --socks5-hostname`, and tears down cleanly.
+pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str) -> PingResult {
+    let Some(node) = snap.find_node(node_id) else {
+        return PingResult {
+            node_id: node_id.into(),
+            ok: false,
+            rtt_ms: None,
+            status_code: None,
+            error: Some("node not found".into()),
+        };
+    };
+
+    let Some(local_port) = pick_free_port() else {
+        return PingResult {
+            node_id: node_id.into(),
+            ok: false,
+            rtt_ms: None,
+            status_code: None,
+            error: Some("no free local port".into()),
+        };
+    };
+
+    let adapter = adapter_for(node.core_type);
+    let bin = adapter.binary_path(&snap.config.apps);
+    let cfg_path = std::env::temp_dir().join(format!("pw_urltest_{node_id}_{local_port}.json"));
+
+    let req = CoreRunRequest {
+        flag: format!("urltest_{node_id}"),
+        node_id: Some(node.id.clone()),
+        local_socks_address: Some("127.0.0.1".into()),
+        local_socks_port: Some(local_port),
+        ..Default::default()
+    };
+
+    let generated = match adapter.generate_config(&req, snap) {
+        Ok(g) => g,
+        Err(e) => {
+            return PingResult {
+                node_id: node_id.into(),
+                ok: false,
+                rtt_ms: None,
+                status_code: None,
+                error: Some(e.to_string()),
+            };
+        }
+    };
+
+    if let Err(e) = std::fs::write(&cfg_path, &generated.config_text) {
+        return PingResult {
+            node_id: node_id.into(),
+            ok: false,
+            rtt_ms: None,
+            status_code: None,
+            error: Some(e.to_string()),
+        };
+    }
+
+    let mut child = match Command::new(&bin)
+        .args(adapter.run_args(&cfg_path))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = std::fs::remove_file(&cfg_path);
+            return PingResult {
+                node_id: node_id.into(),
+                ok: false,
+                rtt_ms: None,
+                status_code: None,
+                error: Some(format!("spawn {}: {e}", bin.display())),
+            };
+        }
+    };
+
+    // Wait briefly until local SOCKS port is listening
+    for _ in 0..20 {
+        if TcpStream::connect(("127.0.0.1", local_port)).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let start = Instant::now();
+    let curl_out = Command::new("curl")
+        .args([
+            "-I",
+            "-s",
+            "-k",
+            "-o",
+            "/dev/null",
+            "--connect-timeout",
+            "4",
+            "--max-time",
+            "8",
+            "-x",
+            &format!("socks5h://127.0.0.1:{local_port}"),
+            "-w",
+            "%{http_code}",
+            probe_url,
+        ])
+        .output()
+        .await;
+
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+    let _ = std::fs::remove_file(&cfg_path);
+
+    match curl_out {
+        Ok(out) => {
+            let code = String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<u16>()
+                .unwrap_or(0);
+            let ok = code == 200 || code == 204;
+            PingResult {
+                node_id: node_id.into(),
+                ok,
+                rtt_ms: ok.then(|| start.elapsed().as_millis() as u64),
+                status_code: Some(code),
+                error: if ok { None } else { Some(format!("HTTP {code}")) },
+            }
+        }
+        Err(e) => PingResult {
+            node_id: node_id.into(),
+            ok: false,
+            rtt_ms: None,
+            status_code: None,
+            error: Some(e.to_string()),
+        },
+    }
+}
+
+fn pick_free_port() -> Option<u16> {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+    listener.local_addr().ok().map(|a| a.port())
+}

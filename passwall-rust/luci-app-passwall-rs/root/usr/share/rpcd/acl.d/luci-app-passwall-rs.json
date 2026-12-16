@@ -1,0 +1,15 @@
+{
+	"luci-app-passwall-rs": {
+		"description": "Grant access to PassWall Rust management API",
+		"read": {
+			"ubus": {
+				"luci.passwall-rs": [ "api" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.passwall-rs": [ "api" ]
+			}
+		}
+	}
+}

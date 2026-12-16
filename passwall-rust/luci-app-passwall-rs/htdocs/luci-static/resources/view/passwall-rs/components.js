@@ -1,0 +1,108 @@
+'use strict';
+'require view';
+'require ui';
+'require view.passwall-rs.api as api';
+
+return view.extend({
+	load: function() {
+		return Promise.all([
+			api.get('/api/v1/components'),
+			api.get('/api/v1/config')
+		]);
+	},
+
+	render: function(data) {
+		var comps = Array.isArray(data[0]) ? data[0] : [];
+		var cfg = data[1] || {};
+		var tachyonInfo = comps.find(function(c) { return c.name === 'tachyon'; }) || {};
+
+		var rows = [
+			E('tr', { 'class': 'tr table-titles' }, [
+				E('th', { 'class': 'th' }, _('Component')),
+				E('th', { 'class': 'th' }, _('Path')),
+				E('th', { 'class': 'th' }, _('Version')),
+				E('th', { 'class': 'th' }, _('Actions'))
+			])
+		];
+
+		comps.forEach(function(c) {
+			var infoSpan = E('span', { 'style': 'margin-left:8px;' }, '');
+			rows.push(E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td' }, c.name),
+				E('td', { 'class': 'td' }, c.path),
+				E('td', { 'class': 'td' }, c.installed ? c.version : _('Not installed')),
+				E('td', { 'class': 'td' }, [
+					E('button', { 'class': 'btn cbi-button cbi-button-action', 'style': 'margin-right:4px;', 'click': function() {
+						infoSpan.textContent = _('Checking...');
+						api.post('/api/v1/components/check', { component: c.name }).then(function(r) {
+							if (r && r.ok && r.data) {
+								infoSpan.textContent = r.data.remote_version + (r.data.has_update ? ' (Update available)' : ' (Latest)');
+							} else {
+								infoSpan.textContent = (r && r.error) || 'Check failed';
+							}
+						});
+					} }, _('Check')),
+					E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': function() {
+						ui.showModal(_('Updating %s').format(c.name), [ E('p', { 'class': 'spinning' }, _('Downloading and verifying SHA256...')) ]);
+						api.post('/api/v1/components/update', { component: c.name }).then(function(r) {
+							ui.hideModal();
+							if (r && r.ok) window.location.reload();
+							else ui.addNotification(null, E('p', {}, (r && r.error) || _('Update failed')), 'danger');
+						});
+					} }, _('Update')),
+					infoSpan
+				])
+			]));
+		});
+
+		var variantOpts = [
+			E('option', { 'value': 'light', 'selected': cfg.apps && cfg.apps.tachyon_variant === 'light' ? 'selected' : null }, _('Light (Router slim build)')),
+			E('option', { 'value': 'standard', 'selected': cfg.apps && cfg.apps.tachyon_variant === 'standard' ? 'selected' : null }, _('Standard (Full build)'))
+		];
+		if (tachyonInfo.supports_perf) {
+			variantOpts.push(E('option', { 'value': 'perf', 'selected': cfg.apps && cfg.apps.tachyon_variant === 'perf' ? 'selected' : null }, _('Perf (High-performance build)')));
+		}
+		var variantSel = E('select', { 'class': 'cbi-input-select' }, variantOpts);
+		var betaCb = E('input', { 'type': 'checkbox', 'checked': cfg.apps && cfg.apps.tachyon_prerelease ? 'checked' : null });
+		var proxyIn = E('input', { 'class': 'cbi-input-text', 'value': (cfg.apps && cfg.apps.gh_proxy_url) || '', 'placeholder': 'https://gh-proxy.org' });
+
+		var helpBtn = E('a', {
+			'href': 'javascript:void(0)',
+			'style': 'display:inline-block;width:18px;height:18px;line-height:18px;text-align:center;border-radius:50%;border:1px solid currentColor;font-weight:bold;text-decoration:none;margin-left:6px;',
+			'click': function() {
+				ui.showModal(_('Tachyon Build Variant'), [
+					E('p', {}, _('Light (~5.6MB): Slim router build without server inbounds and diagnostic tools. Recommended for 128MB/flash-constrained routers.')),
+					E('p', {}, _('Standard (~6.5MB): Full build including client/server inbounds and tachyon-core inspect.')),
+					E('p', {}, _('Perf (~11MB): High-throughput build, available on aarch64 and x86_64 only.')),
+					E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn cbi-button-apply', 'click': ui.hideModal }, _('OK')) ])
+				]);
+			}
+		}, '?');
+
+		var settingsTable = E('table', { 'class': 'table' }, [
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '25%' }, [ _('Tachyon Build Variant'), helpBtn ]), E('td', { 'class': 'td left' }, variantSel) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Tachyon Include Pre-release (Beta)')), E('td', { 'class': 'td left' }, betaCb) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('GitHub Proxy')), E('td', { 'class': 'td left' }, proxyIn) ])
+		]);
+
+		var saveBtn = E('button', { 'class': 'btn cbi-button cbi-button-apply', 'style': 'margin-top:.75rem;', 'click': function() {
+			cfg.apps = cfg.apps || {};
+			cfg.apps.tachyon_variant = variantSel.value;
+			cfg.apps.tachyon_prerelease = betaCb.checked;
+			cfg.apps.gh_proxy_url = proxyIn.value;
+			api.put('/api/v1/config', cfg).then(function() {
+				ui.addNotification(null, E('p', {}, _('Component settings saved.')), 'info');
+			});
+		} }, _('Save Settings'));
+
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, _('Components')),
+			E('div', { 'class': 'cbi-section' }, [ E('table', { 'class': 'table' }, rows) ]),
+			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, _('Update Options')), settingsTable, saveBtn ])
+		]);
+	},
+
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
+});

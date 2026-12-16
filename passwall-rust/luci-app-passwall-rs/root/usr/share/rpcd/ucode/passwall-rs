@@ -1,0 +1,41 @@
+'use strict';
+
+import { popen } from 'fs';
+
+function shell_quote(s) {
+	return "'" + replace(s ?? '', "'", "'\\''") + "'";
+}
+
+function call_api(method, path, body) {
+	let m = method || 'GET';
+	let p = path || '/api/v1/status';
+	if (!match(m, /^(GET|POST|PUT|DELETE)$/) || !match(p, /^\/api\/v1\/[a-zA-Z0-9_\/-]+$/)) {
+		return { error: 'invalid method or path' };
+	}
+	let cmd = '/usr/bin/passwall-rs api ' + shell_quote(m) + ' ' + shell_quote(p);
+	if (body != null && body != '') {
+		let payload = (type(body) == 'string') ? body : sprintf('%J', body);
+		cmd += ' ' + shell_quote(payload);
+	}
+	let proc = popen(cmd + ' 2>&1', 'r');
+	if (!proc)
+		return { error: 'failed to invoke passwall-rs' };
+	let raw = proc.read('all');
+	proc.close();
+	try {
+		return json(raw);
+	} catch (e) {
+		return { error: trim(raw) || 'invalid JSON response from daemon' };
+	}
+}
+
+return {
+	'luci.passwall-rs': {
+		api: {
+			args: { method: 'GET', path: '/api/v1/status', body: '' },
+			call: function(req) {
+				return call_api(req.args.method, req.args.path, req.args.body);
+			}
+		}
+	}
+};
