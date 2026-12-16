@@ -1,0 +1,97 @@
+{
+  "dns": {
+    "rules": [
+      {
+        "action": "route",
+        "preferred_by": "hosts",
+        "server": "hosts"
+      }
+    ],
+    "servers": [
+      {
+        "tag": "direct",
+        "type": "local"
+      },
+      {
+        "tag": "hosts",
+        "type": "hosts"
+      }
+    ]
+  },
+  "http_clients": [
+    {
+      "detour": "n_naive:NaiveProxy",
+      "tag": "remote_http_client"
+    },
+    {
+      "detour": "direct",
+      "tag": "direct_http_client"
+    }
+  ],
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 1070,
+      "tag": "socks-in",
+      "type": "socks"
+    },
+    {
+      "listen": "::",
+      "listen_port": 1041,
+      "tag": "tproxy",
+      "type": "tproxy"
+    }
+  ],
+  "log": {
+    "disabled": true,
+    "level": "warn",
+    "output": "/dev/null",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "detour": "direct",
+      "domain_resolver": {
+        "server": "direct"
+      },
+      "insecure_concurrency": 0,
+      "password": "secret",
+      "quic": true,
+      "quic_congestion_control": "bbr",
+      "server": "naive.example.com",
+      "server_port": 443,
+      "tag": "n_naive:NaiveProxy",
+      "tls": {
+        "disable_sni": false,
+        "enabled": true,
+        "insecure": false,
+        "server_name": "naive.example.com"
+      },
+      "type": "naive",
+      "udp_over_tcp": {
+        "enabled": true,
+        "version": 2
+      },
+      "username": "alice"
+    },
+    {
+      "routing_mark": 255,
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "direct",
+    "final": "n_naive:NaiveProxy",
+    "rules": [
+      {
+        "action": "sniff",
+        "inbound": "socks-in"
+      },
+      {
+        "action": "sniff",
+        "inbound": "tproxy"
+      }
+    ]
+  }
+}

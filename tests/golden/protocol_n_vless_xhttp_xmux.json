@@ -1,0 +1,109 @@
+{
+  "dns": {
+    "rules": [
+      {
+        "action": "route",
+        "preferred_by": "hosts",
+        "server": "hosts"
+      }
+    ],
+    "servers": [
+      {
+        "tag": "direct",
+        "type": "local"
+      },
+      {
+        "tag": "hosts",
+        "type": "hosts"
+      }
+    ]
+  },
+  "http_clients": [
+    {
+      "detour": "n_vless_xhttp_xmux:VLESS-XHTTP-XMUX",
+      "tag": "remote_http_client"
+    },
+    {
+      "detour": "direct",
+      "tag": "direct_http_client"
+    }
+  ],
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 1070,
+      "tag": "socks-in",
+      "type": "socks"
+    },
+    {
+      "listen": "::",
+      "listen_port": 1041,
+      "tag": "tproxy",
+      "type": "tproxy"
+    }
+  ],
+  "log": {
+    "disabled": true,
+    "level": "warn",
+    "output": "/dev/null",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "detour": "direct",
+      "domain_resolver": {
+        "server": "direct"
+      },
+      "packet_encoding": "xudp",
+      "server": "xhttp.example.com",
+      "server_port": 443,
+      "tag": "n_vless_xhttp_xmux:VLESS-XHTTP-XMUX",
+      "tls": {
+        "disable_sni": false,
+        "enabled": true,
+        "insecure": false,
+        "server_name": "xhttp.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "transport": {
+        "host": "xhttp.example.com",
+        "mode": "auto",
+        "no_grpc_header": true,
+        "path": "/xhttp",
+        "type": "xhttp",
+        "x_padding_bytes": "100-1000",
+        "xmux": {
+          "c_max_reuse_times": 64,
+          "h_keep_alive_period": 30,
+          "h_max_request_times": "600-900",
+          "h_max_reusable_secs": "1800-3000",
+          "max_concurrency": "16-32"
+        }
+      },
+      "type": "vless",
+      "uuid": "22222222-2222-2222-2222-222222222222"
+    },
+    {
+      "routing_mark": 255,
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "direct",
+    "final": "n_vless_xhttp_xmux:VLESS-XHTTP-XMUX",
+    "rules": [
+      {
+        "action": "sniff",
+        "inbound": "socks-in"
+      },
+      {
+        "action": "sniff",
+        "inbound": "tproxy"
+      }
+    ]
+  }
+}

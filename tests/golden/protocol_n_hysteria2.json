@@ -1,0 +1,104 @@
+{
+  "dns": {
+    "rules": [
+      {
+        "action": "route",
+        "preferred_by": "hosts",
+        "server": "hosts"
+      }
+    ],
+    "servers": [
+      {
+        "tag": "direct",
+        "type": "local"
+      },
+      {
+        "tag": "hosts",
+        "type": "hosts"
+      }
+    ]
+  },
+  "http_clients": [
+    {
+      "detour": "n_hysteria2:HY2-Hop-Gecko",
+      "tag": "remote_http_client"
+    },
+    {
+      "detour": "direct",
+      "tag": "direct_http_client"
+    }
+  ],
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 1070,
+      "tag": "socks-in",
+      "type": "socks"
+    },
+    {
+      "listen": "::",
+      "listen_port": 1041,
+      "tag": "tproxy",
+      "type": "tproxy"
+    }
+  ],
+  "log": {
+    "disabled": true,
+    "level": "warn",
+    "output": "/dev/null",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "detour": "direct",
+      "disable_path_mtu_discovery": false,
+      "domain_resolver": {
+        "server": "direct"
+      },
+      "down_mbps": 200,
+      "hop_interval": "20s",
+      "hop_interval_max": "40s",
+      "idle_timeout": "30s",
+      "keep_alive_period": "10s",
+      "obfs": {
+        "max_packet_size": 1200,
+        "min_packet_size": 512,
+        "password": "obfs-password",
+        "type": "gecko"
+      },
+      "password": "hy2-password",
+      "server": "hy2.example.com",
+      "server_ports": [
+        "20000:30000"
+      ],
+      "tag": "n_hysteria2:HY2-Hop-Gecko",
+      "tls": {
+        "disable_sni": false,
+        "enabled": true,
+        "insecure": true,
+        "server_name": "hy2.example.com"
+      },
+      "type": "hysteria2",
+      "up_mbps": 50
+    },
+    {
+      "routing_mark": 255,
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "direct",
+    "final": "n_hysteria2:HY2-Hop-Gecko",
+    "rules": [
+      {
+        "action": "sniff",
+        "inbound": "socks-in"
+      },
+      {
+        "action": "sniff",
+        "inbound": "tproxy"
+      }
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 1080,
+      "tag": "socks-in",
+      "type": "socks",
+      "users": [
+        {
+          "password": "p1",
+          "username": "u1"
+        }
+      ]
+    },
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 1081,
+      "tag": "http-in",
+      "type": "http",
+      "users": [
+        {
+          "password": "p2",
+          "username": "u2"
+        }
+      ]
+    }
+  ],
+  "log": {
+    "disabled": true,
+    "level": "warn",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "server": "127.0.0.1",
+      "server_port": 1070,
+      "tag": "out",
+      "type": "socks"
+    }
+  ]
+}

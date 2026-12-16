@@ -1,0 +1,93 @@
+{
+  "dns": {
+    "rules": [
+      {
+        "action": "route",
+        "preferred_by": "hosts",
+        "server": "hosts"
+      }
+    ],
+    "servers": [
+      {
+        "tag": "direct",
+        "type": "local"
+      },
+      {
+        "tag": "hosts",
+        "type": "hosts"
+      }
+    ]
+  },
+  "http_clients": [
+    {
+      "detour": "n_masque_warp:MASQUE-WARP",
+      "tag": "remote_http_client"
+    },
+    {
+      "detour": "direct",
+      "tag": "direct_http_client"
+    }
+  ],
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 1070,
+      "tag": "socks-in",
+      "type": "socks"
+    },
+    {
+      "listen": "::",
+      "listen_port": 1041,
+      "tag": "tproxy",
+      "type": "tproxy"
+    }
+  ],
+  "log": {
+    "disabled": true,
+    "level": "warn",
+    "output": "/dev/null",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "detour": "direct",
+      "ip": "172.16.0.2/32",
+      "ipv6": "2606:4700:110::2/128",
+      "mtu": 1280,
+      "private_key": "MHcCAQEEIFovvNIwp/jBq/QET6SkehulYkEOTxUvoiGrIM2TyS7YoAoGCCqGSM49AwEHoUQDQgAEg3vMuM5J8e7vYxVFum2KLSc6GueCvrvRL8O1NbTUyciBgzF4IfGQkYhfxA4yfhIYvtYHiH7KHiknPWcZK18h4A==",
+      "profile": "cloudflare",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEg3vMuM5J8e7vYxVFum2KLSc6GueCvrvRL8O1NbTUyciBgzF4IfGQkYhfxA4yfhIYvtYHiH7KHiknPWcZK18h4A==",
+      "server": "162.159.198.1",
+      "server_port": 443,
+      "tag": "n_masque_warp:MASQUE-WARP",
+      "tls": {
+        "disable_sni": false,
+        "enabled": true,
+        "insecure": false,
+        "server_name": "consumer-masque.cloudflareclient.com"
+      },
+      "type": "masque",
+      "uri": "https://cloudflareaccess.com",
+      "vhttp": "auto"
+    },
+    {
+      "routing_mark": 255,
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "direct",
+    "final": "n_masque_warp:MASQUE-WARP",
+    "rules": [
+      {
+        "action": "sniff",
+        "inbound": "socks-in"
+      },
+      {
+        "action": "sniff",
+        "inbound": "tproxy"
+      }
+    ]
+  }
+}

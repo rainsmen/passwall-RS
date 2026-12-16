@@ -1,0 +1,147 @@
+{
+  "dns": {
+    "rules": [
+      {
+        "action": "route",
+        "preferred_by": "hosts",
+        "server": "hosts"
+      },
+      {
+        "domain": [
+          "ech.example.com"
+        ],
+        "server": "ech-dns"
+      },
+      {
+        "action": "route",
+        "disable_cache": false,
+        "domain": [
+          "landing.example.com"
+        ],
+        "server": "dns-node-abcd1234"
+      }
+    ],
+    "servers": [
+      {
+        "tag": "direct",
+        "type": "local"
+      },
+      {
+        "detour": "direct",
+        "domain_resolver": "direct",
+        "path": "/dns-query",
+        "server": "223.5.5.5",
+        "server_port": 443,
+        "tag": "dns-node-abcd1234",
+        "type": "https"
+      },
+      {
+        "server": "223.5.5.5",
+        "tag": "ech-dns",
+        "type": "https"
+      },
+      {
+        "tag": "hosts",
+        "type": "hosts"
+      }
+    ]
+  },
+  "http_clients": [
+    {
+      "detour": "n_vless_reality:VLESS-Reality -> n_chain_preproxy:Chain-Preproxy",
+      "tag": "remote_http_client"
+    },
+    {
+      "detour": "direct",
+      "tag": "direct_http_client"
+    }
+  ],
+  "inbounds": [
+    {
+      "listen": "::",
+      "listen_port": 1041,
+      "tag": "tproxy",
+      "type": "tproxy"
+    }
+  ],
+  "log": {
+    "disabled": true,
+    "level": "warn",
+    "output": "/dev/null",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "detour": "n_vless_reality:VLESS-Reality",
+      "domain_resolver": {
+        "server": "ech-dns",
+        "strategy": "prefer_ipv4"
+      },
+      "packet_encoding": "xudp",
+      "server": "landing.example.com",
+      "server_port": 443,
+      "tag": "n_vless_reality:VLESS-Reality -> n_chain_preproxy:Chain-Preproxy",
+      "tls": {
+        "disable_sni": false,
+        "ech": {
+          "enabled": true,
+          "query_server_name": "ech.example.com"
+        },
+        "enabled": true,
+        "insecure": false,
+        "server_name": "landing.example.com"
+      },
+      "transport": {
+        "extra": {
+          "noGRPCHeader": true
+        },
+        "mode": "packet-up",
+        "path": "/sub",
+        "type": "xhttp"
+      },
+      "type": "vless",
+      "uuid": "55555555-5555-5555-5555-555555555555"
+    },
+    {
+      "detour": "direct",
+      "flow": "xtls-rprx-vision",
+      "packet_encoding": "xudp",
+      "server": "1.2.3.4",
+      "server_port": 443,
+      "tag": "n_vless_reality:VLESS-Reality",
+      "tls": {
+        "disable_sni": false,
+        "enabled": true,
+        "insecure": false,
+        "reality": {
+          "enabled": true,
+          "public_key": "TPMsJpTd7BJ-mfp7k8Ekcvg-IZFgrC1Udg9xxz_LCF8",
+          "short_id": "abcd1234",
+          "support_x25519mlkem768": true
+        },
+        "server_name": "www.cloudflare.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "11111111-1111-1111-1111-111111111111"
+    },
+    {
+      "routing_mark": 255,
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "direct",
+    "final": "n_vless_reality:VLESS-Reality -> n_chain_preproxy:Chain-Preproxy",
+    "rules": [
+      {
+        "action": "sniff",
+        "inbound": "tproxy"
+      }
+    ]
+  }
+}

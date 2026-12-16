@@ -1,0 +1,114 @@
+{
+  "dns": {
+    "rules": [
+      {
+        "action": "route",
+        "preferred_by": "hosts",
+        "server": "hosts"
+      }
+    ],
+    "servers": [
+      {
+        "tag": "direct",
+        "type": "local"
+      },
+      {
+        "tag": "hosts",
+        "type": "hosts"
+      }
+    ]
+  },
+  "http_clients": [
+    {
+      "detour": "n_vmess_ws:VMess-WS",
+      "tag": "remote_http_client"
+    },
+    {
+      "detour": "direct",
+      "tag": "direct_http_client"
+    }
+  ],
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 1070,
+      "tag": "socks-in",
+      "type": "socks"
+    },
+    {
+      "listen": "::",
+      "listen_port": 1041,
+      "tag": "tproxy",
+      "type": "tproxy"
+    }
+  ],
+  "log": {
+    "disabled": true,
+    "level": "warn",
+    "output": "/dev/null",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "alter_id": 0,
+      "authenticated_length": true,
+      "detour": "direct",
+      "domain_resolver": {
+        "server": "direct"
+      },
+      "global_padding": true,
+      "multiplex": {
+        "brutal": {
+          "down_mbps": 50,
+          "enabled": false,
+          "up_mbps": 10
+        },
+        "enabled": true,
+        "max_connections": 4,
+        "padding": true,
+        "protocol": "h2mux"
+      },
+      "packet_encoding": "",
+      "security": "auto",
+      "server": "vmess.example.com",
+      "server_port": 443,
+      "tag": "n_vmess_ws:VMess-WS",
+      "tls": {
+        "disable_sni": false,
+        "enabled": true,
+        "insecure": false,
+        "server_name": "vmess.example.com"
+      },
+      "transport": {
+        "early_data_header_name": "Sec-WebSocket-Protocol",
+        "headers": {
+          "Host": "vmess.example.com"
+        },
+        "max_early_data": 2048,
+        "path": "/ws",
+        "type": "ws"
+      },
+      "type": "vmess",
+      "uuid": "33333333-3333-3333-3333-333333333333"
+    },
+    {
+      "routing_mark": 255,
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "direct",
+    "final": "n_vmess_ws:VMess-WS",
+    "rules": [
+      {
+        "action": "sniff",
+        "inbound": "socks-in"
+      },
+      {
+        "action": "sniff",
+        "inbound": "tproxy"
+      }
+    ]
+  }
+}

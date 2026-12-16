@@ -1,0 +1,107 @@
+{
+  "dns": {
+    "rules": [
+      {
+        "action": "route",
+        "preferred_by": "hosts",
+        "server": "hosts"
+      }
+    ],
+    "servers": [
+      {
+        "tag": "direct",
+        "type": "local"
+      },
+      {
+        "tag": "hosts",
+        "type": "hosts"
+      }
+    ]
+  },
+  "endpoints": [
+    {
+      "address": [
+        "10.8.0.2/32"
+      ],
+      "detour": "direct",
+      "h1": "100000-200000",
+      "h2": "300000-400000",
+      "h3": "500000-600000",
+      "h4": "700000-800000",
+      "jc": 4,
+      "jmax": 70,
+      "jmin": 40,
+      "mtu": 1280,
+      "peers": [
+        {
+          "address": "9.9.9.9",
+          "allowed_ips": [
+            "0.0.0.0/0",
+            "::/0"
+          ],
+          "persistent_keepalive_interval": 25,
+          "port": 51820,
+          "public_key": "BQyKkWmudnOmOA2c/J38o6ZYCyV1wdtHagNKfmXssGw="
+        }
+      ],
+      "private_key": "KL6DAAkh3Ryeb5J+nZzRpgEa/nxeTyOq6IY/6hCASnI=",
+      "s1": 25,
+      "s2": 35,
+      "s3": 15,
+      "s4": 20,
+      "tag": "n_amneziawg:AmneziaWG",
+      "type": "wireguard"
+    }
+  ],
+  "http_clients": [
+    {
+      "detour": "n_amneziawg:AmneziaWG",
+      "tag": "remote_http_client"
+    },
+    {
+      "detour": "direct",
+      "tag": "direct_http_client"
+    }
+  ],
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 1070,
+      "tag": "socks-in",
+      "type": "socks"
+    },
+    {
+      "listen": "::",
+      "listen_port": 1041,
+      "tag": "tproxy",
+      "type": "tproxy"
+    }
+  ],
+  "log": {
+    "disabled": true,
+    "level": "warn",
+    "output": "/dev/null",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "routing_mark": 255,
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "direct",
+    "final": "n_amneziawg:AmneziaWG",
+    "rules": [
+      {
+        "action": "sniff",
+        "inbound": "socks-in"
+      },
+      {
+        "action": "sniff",
+        "inbound": "tproxy"
+      }
+    ]
+  }
+}

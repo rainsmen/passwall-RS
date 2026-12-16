@@ -1,0 +1,168 @@
+{
+  "dns": {
+    "rules": [
+      {
+        "action": "route",
+        "preferred_by": "hosts",
+        "server": "hosts"
+      }
+    ],
+    "servers": [
+      {
+        "tag": "direct",
+        "type": "local"
+      },
+      {
+        "tag": "hosts",
+        "type": "hosts"
+      }
+    ]
+  },
+  "http_clients": [
+    {
+      "detour": "urltest-n_urltest",
+      "tag": "remote_http_client"
+    },
+    {
+      "detour": "direct",
+      "tag": "direct_http_client"
+    }
+  ],
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 1070,
+      "tag": "socks-in",
+      "type": "socks"
+    },
+    {
+      "listen": "::",
+      "listen_port": 1041,
+      "tag": "tproxy",
+      "type": "tproxy"
+    }
+  ],
+  "log": {
+    "disabled": true,
+    "level": "warn",
+    "output": "/dev/null",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "detour": "direct",
+      "flow": "xtls-rprx-vision",
+      "packet_encoding": "xudp",
+      "server": "1.2.3.4",
+      "server_port": 443,
+      "tag": "ut-n_vless_reality:VLESS-Reality",
+      "tls": {
+        "disable_sni": false,
+        "enabled": true,
+        "insecure": false,
+        "reality": {
+          "enabled": true,
+          "public_key": "TPMsJpTd7BJ-mfp7k8Ekcvg-IZFgrC1Udg9xxz_LCF8",
+          "short_id": "abcd1234",
+          "support_x25519mlkem768": true
+        },
+        "server_name": "www.cloudflare.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "11111111-1111-1111-1111-111111111111"
+    },
+    {
+      "detour": "direct",
+      "disable_path_mtu_discovery": false,
+      "domain_resolver": {
+        "server": "direct"
+      },
+      "down_mbps": 200,
+      "hop_interval": "20s",
+      "hop_interval_max": "40s",
+      "idle_timeout": "30s",
+      "keep_alive_period": "10s",
+      "obfs": {
+        "max_packet_size": 1200,
+        "min_packet_size": 512,
+        "password": "obfs-password",
+        "type": "gecko"
+      },
+      "password": "hy2-password",
+      "server": "hy2.example.com",
+      "server_ports": [
+        "20000:30000"
+      ],
+      "tag": "ut-n_hysteria2:HY2-Hop-Gecko",
+      "tls": {
+        "disable_sni": false,
+        "enabled": true,
+        "insecure": true,
+        "server_name": "hy2.example.com"
+      },
+      "type": "hysteria2",
+      "up_mbps": 50
+    },
+    {
+      "detour": "direct",
+      "domain_resolver": {
+        "server": "direct"
+      },
+      "idle_session_check_interval": "30s",
+      "idle_session_timeout": "30s",
+      "min_idle_session": 5,
+      "password": "anytls-password",
+      "server": "anytls.example.com",
+      "server_port": 443,
+      "tag": "ut-n_anytls:AnyTLS",
+      "tls": {
+        "disable_sni": false,
+        "enabled": true,
+        "insecure": false,
+        "server_name": "anytls.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "anytls"
+    },
+    {
+      "idle_timeout": "30m",
+      "interrupt_exist_connections": false,
+      "interval": "3m",
+      "outbounds": [
+        "ut-n_vless_reality:VLESS-Reality",
+        "ut-n_hysteria2:HY2-Hop-Gecko",
+        "ut-n_anytls:AnyTLS"
+      ],
+      "tag": "urltest-n_urltest",
+      "tolerance": 50,
+      "type": "urltest",
+      "url": "https://www.gstatic.com/generate_204"
+    },
+    {
+      "routing_mark": 255,
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "direct",
+    "final": "urltest-n_urltest",
+    "rules": [
+      {
+        "action": "sniff",
+        "inbound": "socks-in"
+      },
+      {
+        "action": "sniff",
+        "inbound": "tproxy"
+      }
+    ]
+  }
+}

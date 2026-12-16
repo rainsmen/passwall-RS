@@ -1,0 +1,9 @@
+# Local dev tools & downloaded binaries
+.tools/
+
+# Rust build artifacts
+passwall-rust/target/
+
+# Temporary test outputs
+*.tmp
+/tmp/

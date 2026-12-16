@@ -1,0 +1,109 @@
+{
+  "dns": {
+    "rules": [
+      {
+        "action": "route",
+        "preferred_by": "hosts",
+        "server": "hosts"
+      }
+    ],
+    "servers": [
+      {
+        "tag": "direct",
+        "type": "local"
+      },
+      {
+        "tag": "hosts",
+        "type": "hosts"
+      }
+    ]
+  },
+  "http_clients": [
+    {
+      "detour": "n_chain_landing:Chain-Landing -> n_trojan_grpc:Trojan-gRPC",
+      "tag": "remote_http_client"
+    },
+    {
+      "detour": "direct",
+      "tag": "direct_http_client"
+    }
+  ],
+  "inbounds": [
+    {
+      "listen": "::",
+      "listen_port": 1041,
+      "tag": "tproxy",
+      "type": "tproxy"
+    }
+  ],
+  "log": {
+    "disabled": true,
+    "level": "warn",
+    "output": "/dev/null",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "detour": "n_chain_landing:Chain-Landing",
+      "domain_resolver": {
+        "server": "direct"
+      },
+      "password": "secret-trojan-password",
+      "server": "trojan.example.com",
+      "server_port": 443,
+      "tag": "n_chain_landing:Chain-Landing -> n_trojan_grpc:Trojan-gRPC",
+      "tls": {
+        "alpn": [
+          "h2"
+        ],
+        "disable_sni": false,
+        "enabled": true,
+        "insecure": false,
+        "server_name": "trojan.example.com"
+      },
+      "transport": {
+        "idle_timeout": "15s",
+        "permit_without_stream": true,
+        "ping_timeout": "10s",
+        "service_name": "grpc-svc",
+        "type": "grpc"
+      },
+      "type": "trojan"
+    },
+    {
+      "detour": "direct",
+      "domain_resolver": {
+        "server": "direct"
+      },
+      "idle_session_check_interval": "30s",
+      "idle_session_timeout": "30s",
+      "min_idle_session": 5,
+      "password": "pw",
+      "server": "entry.example.com",
+      "server_port": 443,
+      "tag": "n_chain_landing:Chain-Landing",
+      "tls": {
+        "disable_sni": false,
+        "enabled": true,
+        "insecure": false,
+        "server_name": "entry.example.com"
+      },
+      "type": "anytls"
+    },
+    {
+      "routing_mark": 255,
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "direct",
+    "final": "n_chain_landing:Chain-Landing -> n_trojan_grpc:Trojan-gRPC",
+    "rules": [
+      {
+        "action": "sniff",
+        "inbound": "tproxy"
+      }
+    ]
+  }
+}
