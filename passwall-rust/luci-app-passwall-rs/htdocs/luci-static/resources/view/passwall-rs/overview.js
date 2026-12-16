@@ -16,6 +16,10 @@ return view.extend({
 		var status = data[0] || {};
 		var cfg = data[1] || {};
 		var nodes = Array.isArray(data[2]) ? data[2] : [];
+		cfg.dns = cfg.dns || {};
+		cfg.forwarding = cfg.forwarding || {};
+		cfg.proxy = cfg.proxy || {};
+		cfg.logging = cfg.logging || {};
 
 		var conflictBanner = '';
 		if (status.conflicts && status.conflicts.has_conflict) {
@@ -58,27 +62,67 @@ return view.extend({
 		})));
 
 		var waySel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-tcp-way' }, [
-			E('option', { 'value': 'tproxy', 'selected': cfg.forwarding && cfg.forwarding.tcp_proxy_way === 'tproxy' ? 'selected' : null }, 'TProxy (' + _('Recommended for Tachyon') + ')'),
-			E('option', { 'value': 'redirect', 'selected': cfg.forwarding && cfg.forwarding.tcp_proxy_way === 'redirect' ? 'selected' : null }, 'Redirect')
+			E('option', { 'value': 'tproxy', 'selected': cfg.forwarding.tcp_proxy_way === 'tproxy' ? 'selected' : null }, 'TProxy (' + _('Recommended for Tachyon') + ')'),
+			E('option', { 'value': 'redirect', 'selected': cfg.forwarding.tcp_proxy_way === 'redirect' ? 'selected' : null }, 'Redirect')
 		]);
+
+		var dnsShuntSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-dns-shunt' }, [
+			E('option', { 'value': 'chinadns-ng', 'selected': (cfg.dns.shunt || 'chinadns-ng') === 'chinadns-ng' ? 'selected' : null }, _('ChinaDNS-NG (Recommended)')),
+			E('option', { 'value': 'dnsmasq', 'selected': cfg.dns.shunt === 'dnsmasq' ? 'selected' : null }, 'Dnsmasq')
+		]);
+
+		var chinadnsTagSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-chinadns-tag' }, [
+			['none', _('Smart (Reject no-IP reply from Direct DNS)')],
+			['none_noip', _('Smart (Accept no-IP reply from Direct DNS)')],
+			['gfw', _('Default Remote DNS (GFW)')],
+			['chn', _('Default Direct DNS (CHN)')]
+		].map(function(pair) {
+			return E('option', { 'value': pair[0], 'selected': (cfg.dns.chinadns_default_tag || 'none') === pair[0] ? 'selected' : null }, pair[1]);
+		}));
+
+		var directDnsInput = E('input', { 'class': 'cbi-input-text', 'id': 'pw-direct-dns', 'value': cfg.dns.direct_dns || '223.5.5.5', 'placeholder': '223.5.5.5' });
 
 		var dnsModeSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-dns-mode' }, [
 			['tachyon', 'Tachyon'],
 			['sing-box', 'Sing-Box'],
 			['xray', 'Xray']
 		].map(function(pair) {
-			return E('option', { 'value': pair[0], 'selected': cfg.dns && cfg.dns.mode === pair[0] ? 'selected' : null }, pair[1]);
+			return E('option', { 'value': pair[0], 'selected': cfg.dns.mode === pair[0] ? 'selected' : null }, pair[1]);
 		}));
 
 		var dnsProtoSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-dns-proto' }, [
 			['doh', 'DoH'], ['http3', 'DoH3'], ['tls', 'DoT'], ['quic', 'DoQ'], ['tcp', 'TCP'], ['udp', 'UDP']
 		].map(function(pair) {
-			return E('option', { 'value': pair[0], 'selected': cfg.dns && cfg.dns.remote_protocol === pair[0] ? 'selected' : null }, pair[1]);
+			return E('option', { 'value': pair[0], 'selected': cfg.dns.remote_protocol === pair[0] ? 'selected' : null }, pair[1]);
 		}));
 
-		var dohInput = E('input', { 'class': 'cbi-input-text', 'id': 'pw-dns-doh', 'value': (cfg.dns && cfg.dns.remote_dns_doh) || 'https://1.1.1.1/dns-query' });
-		var fakeCb = E('input', { 'type': 'checkbox', 'id': 'pw-dns-fake', 'checked': cfg.dns && cfg.dns.remote_fakedns ? 'checked' : null });
+		var dohInput = E('input', { 'class': 'cbi-input-text', 'id': 'pw-dns-doh', 'value': cfg.dns.remote_dns_doh || 'https://1.1.1.1/dns-query' });
+		var remoteDnsInput = E('input', { 'class': 'cbi-input-text', 'id': 'pw-remote-dns', 'value': cfg.dns.remote_dns || '1.1.1.1', 'placeholder': '1.1.1.1' });
+		var fakeCb = E('input', { 'type': 'checkbox', 'id': 'pw-dns-fake', 'checked': cfg.dns.remote_fakedns ? 'checked' : null });
+		var filterIpv6Cb = E('input', { 'type': 'checkbox', 'id': 'pw-filter-ipv6', 'checked': cfg.dns.filter_proxy_ipv6 ? 'checked' : null });
+		var logChinadnsCb = E('input', { 'type': 'checkbox', 'id': 'pw-log-chinadns', 'checked': cfg.logging.log_chinadns_ng ? 'checked' : null });
 		var enableCb = E('input', { 'type': 'checkbox', 'id': 'pw-enabled', 'checked': cfg.enabled ? 'checked' : null });
+
+		var chnListSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-chn-list' }, [
+			['direct', _('Direct Connection')],
+			['proxy', _('Proxy')],
+			['0', _('Disable')]
+		].map(function(pair) {
+			return E('option', { 'value': pair[0], 'selected': (cfg.proxy.chn_list || 'direct') === pair[0] ? 'selected' : null }, pair[1]);
+		}));
+		var gfwCb = E('input', { 'type': 'checkbox', 'id': 'pw-use-gfw', 'checked': cfg.proxy.use_gfw_list !== false ? 'checked' : null });
+		var tcpModeSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-tcp-mode' }, [
+			['proxy', _('Proxy')],
+			['disable', _('No Proxy')]
+		].map(function(pair) {
+			return E('option', { 'value': pair[0], 'selected': (cfg.proxy.tcp_proxy_mode || 'proxy') === pair[0] ? 'selected' : null }, pair[1]);
+		}));
+		var udpModeSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-udp-mode' }, [
+			['proxy', _('Proxy')],
+			['disable', _('No Proxy')]
+		].map(function(pair) {
+			return E('option', { 'value': pair[0], 'selected': (cfg.proxy.udp_proxy_mode || 'proxy') === pair[0] ? 'selected' : null }, pair[1]);
+		}));
 
 		function doAction(endpoint, label) {
 			ui.showModal(label, [ E('p', { 'class': 'spinning' }, _('Executing...')) ]);
@@ -95,13 +139,21 @@ return view.extend({
 		function saveConfig() {
 			cfg.enabled = enableCb.checked;
 			cfg.node = nodeSel.value || null;
-			cfg.forwarding = cfg.forwarding || {};
 			cfg.forwarding.tcp_proxy_way = waySel.value;
-			cfg.dns = cfg.dns || {};
+			cfg.dns.shunt = dnsShuntSel.value;
+			cfg.dns.chinadns_default_tag = chinadnsTagSel.value;
+			cfg.dns.direct_dns = directDnsInput.value || '223.5.5.5';
 			cfg.dns.mode = dnsModeSel.value;
 			cfg.dns.remote_protocol = dnsProtoSel.value;
+			cfg.dns.remote_dns = remoteDnsInput.value || '1.1.1.1';
 			cfg.dns.remote_dns_doh = dohInput.value;
 			cfg.dns.remote_fakedns = fakeCb.checked;
+			cfg.dns.filter_proxy_ipv6 = filterIpv6Cb.checked;
+			cfg.logging.log_chinadns_ng = logChinadnsCb.checked;
+			cfg.proxy.chn_list = chnListSel.value;
+			cfg.proxy.use_gfw_list = gfwCb.checked;
+			cfg.proxy.tcp_proxy_mode = tcpModeSel.value;
+			cfg.proxy.udp_proxy_mode = udpModeSel.value;
 			return api.put('/api/v1/config', cfg).then(function(res) {
 				if (res && res.error) {
 					ui.addNotification(null, E('p', {}, res.error), 'danger');
@@ -113,6 +165,7 @@ return view.extend({
 
 		var actions = E('div', { 'style': 'display:flex;gap:.5rem;flex-wrap:wrap;margin:1rem 0;' }, [
 			E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': function() { saveConfig().then(function() { return doAction('/api/v1/service/start', _('Starting...')); }); } }, _('Save & Start')),
+			E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': function() { saveConfig(); } }, _('Save Only')),
 			E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': function() { return doAction('/api/v1/service/reload', _('Reloading...')); } }, _('Reload')),
 			E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() { return doAction('/api/v1/service/stop', _('Stopping...')); } }, _('Stop')),
 			E('button', { 'class': 'btn cbi-button cbi-button-neutral', 'click': function() {
@@ -127,21 +180,35 @@ return view.extend({
 			} }, _('Import from PassWall UCI'))
 		]);
 
-		var formTable = E('table', { 'class': 'table' }, [
+		var basicTable = E('table', { 'class': 'table' }, [
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '25%' }, _('Auto-start on Boot')), E('td', { 'class': 'td left' }, enableCb) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Active Proxy Node')), E('td', { 'class': 'td left' }, nodeSel) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('TCP Proxy Way')), E('td', { 'class': 'td left' }, waySel) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('China List')), E('td', { 'class': 'td left' }, chnListSel) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Use GFW List')), E('td', { 'class': 'td left' }, gfwCb) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('TCP Default Proxy Mode')), E('td', { 'class': 'td left' }, tcpModeSel) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('UDP Default Proxy Mode')), E('td', { 'class': 'td left' }, udpModeSel) ])
+		]);
+
+		var dnsTable = E('table', { 'class': 'table' }, [
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '25%' }, _('DNS Shunt')), E('td', { 'class': 'td left' }, dnsShuntSel) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('ChinaDNS-NG Default DNS')), E('td', { 'class': 'td left' }, chinadnsTagSel) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Direct DNS')), E('td', { 'class': 'td left' }, directDnsInput) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('DNS Core Mode')), E('td', { 'class': 'td left' }, dnsModeSel) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Remote DNS Protocol')), E('td', { 'class': 'td left' }, dnsProtoSel) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Remote DNS (TCP/UDP/DoT/DoQ)')), E('td', { 'class': 'td left' }, remoteDnsInput) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Remote DNS DoH')), E('td', { 'class': 'td left' }, dohInput) ]),
-			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, 'FakeDNS'), E('td', { 'class': 'td left' }, fakeCb) ])
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, 'FakeDNS'), E('td', { 'class': 'td left' }, fakeCb) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Filter Proxy Host IPv6')), E('td', { 'class': 'td left' }, filterIpv6Cb) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Enable ChinaDNS-NG Log')), E('td', { 'class': 'td left' }, logChinadnsCb) ])
 		]);
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, 'PassWall Rust'),
 			conflictBanner,
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, _('Runtime Status')), statusTable, actions ]),
-			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, _('Basic Settings')), formTable ])
+			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, _('Basic Settings')), basicTable ]),
+			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, _('DNS & ChinaDNS-NG Settings')), dnsTable ])
 		]);
 	},
 

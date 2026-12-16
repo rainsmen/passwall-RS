@@ -27,11 +27,20 @@ msgstr "运行状态"
 msgid "Basic Settings"
 msgstr "基础设置"
 
+msgid "DNS & ChinaDNS-NG Settings"
+msgstr "DNS 与 ChinaDNS-NG 设置"
+
+msgid "Status"
+msgstr "状态"
+
 msgid "Running"
 msgstr "运行中"
 
 msgid "Stopped"
 msgstr "已停止"
+
+msgid "None"
+msgstr "无"
 
 msgid "Conflict Detected: "
 msgstr "检测到服务冲突："
@@ -45,6 +54,12 @@ msgstr "最近重载耗时"
 msgid "Managed Processes"
 msgstr "托管子进程"
 
+msgid "-- Select Node --"
+msgstr "-- 请选择节点 --"
+
+msgid "Recommended for Tachyon"
+msgstr "Tachyon 推荐"
+
 msgid "Auto-start on Boot"
 msgstr "开机自启"
 
@@ -54,17 +69,89 @@ msgstr "当前代理节点"
 msgid "TCP Proxy Way"
 msgstr "TCP 转发方式"
 
+msgid "China List"
+msgstr "中国列表策略"
+
+msgid "Direct Connection"
+msgstr "直连"
+
+msgid "Proxy"
+msgstr "代理"
+
+msgid "Disable"
+msgstr "关闭"
+
+msgid "No Proxy"
+msgstr "不代理"
+
+msgid "Use GFW List"
+msgstr "启用 GFW 列表"
+
+msgid "TCP Default Proxy Mode"
+msgstr "TCP 默认代理模式"
+
+msgid "UDP Default Proxy Mode"
+msgstr "UDP 默认代理模式"
+
+msgid "DNS Shunt"
+msgstr "DNS 分流器"
+
+msgid "ChinaDNS-NG (Recommended)"
+msgstr "ChinaDNS-NG（推荐）"
+
+msgid "ChinaDNS-NG Default DNS"
+msgstr "ChinaDNS-NG 默认 DNS 策略"
+
+msgid "Smart (Reject no-IP reply from Direct DNS)"
+msgstr "智能匹配（不接受直连无 IP 回复）"
+
+msgid "Smart (Accept no-IP reply from Direct DNS)"
+msgstr "智能匹配（接受直连无 IP 回复）"
+
+msgid "Default Remote DNS (GFW)"
+msgstr "默认走远程 DNS（GFW）"
+
+msgid "Default Direct DNS (CHN)"
+msgstr "默认走直连 DNS（国内）"
+
+msgid "Direct DNS"
+msgstr "直连 DNS"
+
 msgid "DNS Core Mode"
 msgstr "DNS 核心模式"
 
 msgid "Remote DNS Protocol"
 msgstr "远程 DNS 协议"
 
+msgid "Remote DNS (TCP/UDP/DoT/DoQ)"
+msgstr "远程 DNS（TCP/UDP/DoT/DoQ）"
+
 msgid "Remote DNS DoH"
 msgstr "远程 DoH 地址"
 
+msgid "Filter Proxy Host IPv6"
+msgstr "过滤代理域名 IPv6"
+
+msgid "Enable ChinaDNS-NG Log"
+msgstr "启用 ChinaDNS-NG 日志"
+
 msgid "Save & Start"
 msgstr "保存并启动"
+
+msgid "Save Only"
+msgstr "仅保存"
+
+msgid "Starting..."
+msgstr "正在启动..."
+
+msgid "Reloading..."
+msgstr "正在重载..."
+
+msgid "Stopping..."
+msgstr "正在停止..."
+
+msgid "Executing..."
+msgstr "正在执行..."
 
 msgid "Reload"
 msgstr "重载"
@@ -72,14 +159,146 @@ msgstr "重载"
 msgid "Stop"
 msgstr "停止"
 
+msgid "Configuration saved."
+msgstr "配置已保存。"
+
 msgid "Import from PassWall UCI"
 msgstr "从旧版 PassWall 导入"
+
+msgid "Imported %d nodes and %d shunt rules from /etc/config/passwall."
+msgstr "已从 /etc/config/passwall 导入 %d 个节点与 %d 条分流规则。"
+
+msgid "Import failed"
+msgstr "导入失败"
+
+msgid "Remarks"
+msgstr "备注"
+
+msgid "Core / Protocol"
+msgstr "核心 / 协议"
+
+msgid "Address"
+msgstr "地址"
+
+msgid "Group"
+msgstr "分组"
+
+msgid "TCP Ping"
+msgstr "TCP 延迟"
+
+msgid "URL Test"
+msgstr "URL 测速"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Use"
+msgstr "启用"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Import"
+msgstr "导入"
+
+msgid "Save"
+msgstr "保存"
 
 msgid "TCP Ping All"
 msgstr "批量 TCP 测速"
 
 msgid "Import Share Links"
 msgstr "导入分享链接"
+
+msgid "Remark"
+msgstr "备注"
+
+msgid "URL"
+msgstr "订阅地址"
+
+msgid "Sync"
+msgstr "同步"
+
+msgid "Sync All"
+msgstr "同步全部"
+
+msgid "Syncing..."
+msgstr "正在同步..."
+
+msgid "Syncing All..."
+msgstr "正在同步全部..."
+
+msgid "Fetching subscription..."
+msgstr "正在拉取订阅..."
+
+msgid "Fetching subscriptions..."
+msgstr "正在拉取全部订阅..."
+
+msgid "Synced %d nodes."
+msgstr "已同步 %d 个节点。"
+
+msgid "Add Subscription"
+msgstr "添加订阅"
+
+msgid "Shunt Rules & Rule Lists"
+msgstr "分流规则与规则列表"
+
+msgid "Update Rule Files"
+msgstr "更新规则文件"
+
+msgid "Shunt Rules"
+msgstr "分流规则"
+
+msgid "Updating %s"
+msgstr "正在更新 %s"
+
+msgid "Downloading..."
+msgstr "正在下载..."
+
+msgid "Updated: "
+msgstr "已更新："
+
+msgid "Update failed"
+msgstr "更新失败"
+
+msgid "Update "
+msgstr "更新 "
+
+msgid "ID"
+msgstr "标识"
+
+msgid "Domains"
+msgstr "域名数"
+
+msgid "IPs"
+msgstr "IP 数"
+
+msgid "Component"
+msgstr "组件"
+
+msgid "Path"
+msgstr "路径"
+
+msgid "Version"
+msgstr "版本"
+
+msgid "Not installed"
+msgstr "未安装"
+
+msgid "Checking..."
+msgstr "检查中..."
+
+msgid "Check"
+msgstr "检查更新"
+
+msgid "Update"
+msgstr "更新"
+
+msgid "Downloading and verifying SHA256..."
+msgstr "正在下载并校验 SHA256..."
 
 msgid "Tachyon Build Variant"
 msgstr "Tachyon 构建变体"
@@ -96,5 +315,38 @@ msgstr "Standard（标准完整版）"
 msgid "Perf (High-performance build)"
 msgstr "Perf（高性能版）"
 
+msgid "Light (~5.6MB): Slim router build without server inbounds and diagnostic tools. Recommended for 128MB/flash-constrained routers."
+msgstr "Light（约 5.6MB）：裁剪服务端入站与内置诊断工具，专为 128MB 内存/Flash 受限路由器优化，推荐默认使用。"
+
+msgid "Standard (~6.5MB): Full build including client/server inbounds and tachyon-core inspect."
+msgstr "Standard（约 6.5MB）：完整构建，包含客户端、服务端入站及内置诊断工具 tachyon-core inspect。"
+
+msgid "Perf (~11MB): High-throughput build, available on aarch64 and x86_64 only."
+msgstr "Perf（约 11MB）：高吞吐性能优化版本，仅提供 aarch64 与 x86_64 架构。"
+
+msgid "OK"
+msgstr "确定"
+
+msgid "GitHub Proxy"
+msgstr "GitHub 反代"
+
+msgid "Update Options"
+msgstr "更新选项"
+
+msgid "Save Settings"
+msgstr "保存设置"
+
+msgid "Component settings saved."
+msgstr "组件设置已保存。"
+
 msgid "Runtime Logs"
 msgstr "运行日志"
+
+msgid "No logs yet."
+msgstr "暂无日志。"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Clear Logs"
+msgstr "清空日志"
