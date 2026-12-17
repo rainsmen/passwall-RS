@@ -18,44 +18,46 @@ return view.extend({
 
 		var rows = [
 			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Component')),
-				E('th', { 'class': 'th' }, _('Path')),
-				E('th', { 'class': 'th' }, _('Version')),
-				E('th', { 'class': 'th' }, _('Actions'))
+				E('th', { 'class': 'th left', 'style': 'width:14%;' }, _('Component')),
+				E('th', { 'class': 'th left', 'style': 'width:26%;' }, _('Path')),
+				E('th', { 'class': 'th left', 'style': 'width:14%;' }, _('Version')),
+				E('th', { 'class': 'th left', 'style': 'width:46%;' }, _('Actions'))
 			])
 		];
 
 		comps.forEach(function(c) {
-			var infoSpan = E('span', { 'style': 'margin-left:8px;' }, '');
+			var infoSpan = E('span', { 'style': 'margin-left:6px;min-width:0;word-break:break-word;font-size:12px;' }, '');
 			rows.push(E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td' }, c.name),
-				E('td', { 'class': 'td' }, c.path),
-				E('td', { 'class': 'td' }, c.installed ? c.version : _('Not installed')),
-				E('td', { 'class': 'td' }, [
-					E('button', { 'class': 'btn cbi-button cbi-button-action', 'style': 'margin-right:4px;', 'click': function() {
-						infoSpan.textContent = _('Checking...');
-						api.post('/api/v1/components/check', { component: c.name }).then(function(r) {
-							if (r && r.ok && r.data) {
-								infoSpan.textContent = r.data.remote_version + (r.data.has_update ? (' (' + _('Update available') + ')') : (' (' + _('Latest') + ')'));
-							} else {
-								infoSpan.textContent = (r && api.translateMsg(r.error)) || _('Check failed');
-							}
-						}).catch(function(err) {
-							infoSpan.textContent = api.errText(err);
-						});
-					} }, _('Check')),
-					E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': function() {
-						ui.showModal(_('Updating %s').format(c.name), [ E('p', { 'class': 'spinning' }, _('Downloading and verifying SHA256...')) ]);
-						api.post('/api/v1/components/update', { component: c.name }).then(function(r) {
-							ui.hideModal();
-							if (r && r.ok) window.location.reload();
-							else ui.addNotification(null, E('p', {}, (r && api.translateMsg(r.error)) || _('Update failed')), 'danger');
-						}).catch(function(err) {
-							ui.hideModal();
-							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
-						});
-					} }, _('Update')),
-					infoSpan
+				E('td', { 'class': 'td left', 'style': 'overflow-wrap:anywhere;' }, c.name),
+				E('td', { 'class': 'td left', 'style': 'overflow-wrap:anywhere;' }, c.path),
+				E('td', { 'class': 'td left', 'style': 'white-space:nowrap;' }, c.installed ? c.version : _('Not installed')),
+				E('td', { 'class': 'td left' }, [
+					E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
+						E('button', { 'class': 'btn cbi-button cbi-button-action', 'style': 'flex-shrink:0;', 'click': function() {
+							infoSpan.textContent = _('Checking...');
+							api.post('/api/v1/components/check', { component: c.name }).then(function(r) {
+								if (r && r.ok && r.data) {
+									infoSpan.textContent = r.data.remote_version + (r.data.has_update ? (' (' + _('Update available') + ')') : (' (' + _('Latest') + ')'));
+								} else {
+									infoSpan.textContent = (r && api.translateMsg(r.error)) || _('Check failed');
+								}
+							}).catch(function(err) {
+								infoSpan.textContent = api.errText(err);
+							});
+						} }, _('Check')),
+						E('button', { 'class': 'btn cbi-button cbi-button-apply', 'style': 'flex-shrink:0;', 'click': function() {
+							ui.showModal(_('Updating %s').format(c.name), [ E('p', { 'class': 'spinning' }, _('Downloading and verifying SHA256...')) ]);
+							api.post('/api/v1/components/update', { component: c.name }).then(function(r) {
+								ui.hideModal();
+								if (r && r.ok) window.location.reload();
+								else ui.addNotification(null, E('p', {}, (r && api.translateMsg(r.error)) || _('Update failed')), 'danger');
+							}).catch(function(err) {
+								ui.hideModal();
+								ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+							});
+						} }, _('Update')),
+						infoSpan
+					])
 				])
 			]));
 		});
@@ -104,7 +106,7 @@ return view.extend({
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Components')),
-			E('div', { 'class': 'cbi-section' }, [ E('table', { 'class': 'table' }, rows) ]),
+			E('div', { 'class': 'cbi-section' }, [ E('table', { 'class': 'table', 'style': 'table-layout:fixed;width:100%;' }, rows) ]),
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, _('Update Options')), settingsTable, saveBtn ])
 		]);
 	},
