@@ -23,7 +23,13 @@ function call_api(method, path, body) {
 	let raw = proc.read('all');
 	proc.close();
 	try {
-		return json(raw);
+		let parsed = json(raw);
+		// ubus/rpcd requires a JSON object at top level; wrap top-level arrays in { items: [...] }.
+		if (type(parsed) == 'array')
+			return { items: parsed };
+		if (type(parsed) != 'object')
+			return { data: parsed };
+		return parsed;
 	} catch (e) {
 		return { error: trim(raw) || 'invalid JSON response from daemon' };
 	}

@@ -156,24 +156,31 @@ pub fn list_components(apps: &AppConfig) -> Vec<ComponentStatus> {
     let arch = detect_arch();
     let perf = tachyon_supports_perf(&arch);
     let defs = [
-        ("tachyon", &apps.tachyon_file),
-        ("sing-box", &apps.sing_box_file),
-        ("xray", &apps.xray_file),
-        ("geoview", &apps.geoview_file),
-        ("chinadns-ng", &apps.chinadns_ng_file),
+        ("tachyon", apps.tachyon_file.clone()),
+        ("sing-box", apps.sing_box_file.clone()),
+        ("xray", apps.xray_file.clone()),
+        ("geoview", apps.geoview_file.clone()),
+        ("chinadns-ng", apps.chinadns_ng_file.clone()),
     ];
-    defs.into_iter()
-        .map(|(name, path)| {
-            let ver = get_local_version(name, path);
+    // Run version probes in parallel so page load latency is bounded by the slowest single binary (~0.3s) instead of sum (~1s).
+    let mut handles = Vec::with_capacity(defs.len());
+    for (name, path) in defs {
+        let arch_c = arch.clone();
+        handles.push(std::thread::spawn(move || {
+            let ver = get_local_version(name, &path);
             ComponentStatus {
                 name: name.into(),
-                path: path.clone(),
+                path,
                 installed: !ver.is_empty(),
                 version: ver,
-                arch: arch.clone(),
+                arch: arch_c,
                 supports_perf: if name == "tachyon" { perf } else { false },
             }
-        })
+        }));
+    }
+    handles
+        .into_iter()
+        .filter_map(|h| h.join().ok())
         .collect()
 }
 

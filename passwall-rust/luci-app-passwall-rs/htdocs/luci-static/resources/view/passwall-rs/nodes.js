@@ -34,7 +34,7 @@ return view.extend({
 			var uCell = E('td', { 'class': 'td' }, '-');
 			pingCells[n.id] = pCell;
 			urlCells[n.id] = uCell;
-			var activeTag = cfg.node === n.id ? E('span', { 'style': 'color:#28a745;font-weight:bold;margin-left:6px;' }, '[Active]') : '';
+			var activeTag = cfg.node === n.id ? E('span', { 'style': 'color:#28a745;font-weight:bold;margin-left:6px;' }, '[' + _('Active') + ']') : '';
 
 			rows.push(E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td' }, [ n.remarks || n.id, activeTag ]),
@@ -48,13 +48,13 @@ return view.extend({
 						uCell.textContent = '...';
 						api.post('/api/v1/test/url', { id: n.id }).then(function(r) {
 							var res = r && r.result;
-							uCell.textContent = (res && res.ok) ? (res.rtt_ms + ' ms') : ((res && res.error) || 'FAIL');
+							uCell.textContent = (res && res.ok) ? (res.rtt_ms + ' ms') : ((res && res.error) || _('Failed'));
 						});
 					} }, _('URL Test')),
 					E('button', { 'class': 'btn cbi-button cbi-button-apply', 'style': 'margin-right:4px;', 'click': function() {
 						cfg.node = n.id;
 						api.put('/api/v1/config', cfg).then(function() { return api.post('/api/v1/service/reload', {}); }).then(function(r) {
-							if (r && r.error) ui.addNotification(null, E('p', {}, r.error), 'danger');
+							if (r && r.error) ui.addNotification(null, E('p', {}, api.translateMsg(r.error)), 'danger');
 							else window.location.reload();
 						});
 					} }, _('Use')),
@@ -88,7 +88,7 @@ return view.extend({
 			api.post('/api/v1/test/ping', {}).then(function(r) {
 				(r && r.results || []).forEach(function(item) {
 					var cell = pingCells[item.node_id];
-					if (cell) cell.textContent = item.ok ? (item.rtt_ms + ' ms') : (item.error || 'timeout');
+					if (cell) cell.textContent = item.ok ? (item.rtt_ms + ' ms') : (item.error === 'timeout' ? _('Timeout') : (item.error || _('Failed')));
 				});
 			});
 		} }, _('TCP Ping All'));

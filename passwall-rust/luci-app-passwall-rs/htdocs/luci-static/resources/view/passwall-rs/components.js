@@ -36,9 +36,9 @@ return view.extend({
 						infoSpan.textContent = _('Checking...');
 						api.post('/api/v1/components/check', { component: c.name }).then(function(r) {
 							if (r && r.ok && r.data) {
-								infoSpan.textContent = r.data.remote_version + (r.data.has_update ? ' (Update available)' : ' (Latest)');
+								infoSpan.textContent = r.data.remote_version + (r.data.has_update ? (' (' + _('Update available') + ')') : (' (' + _('Latest') + ')'));
 							} else {
-								infoSpan.textContent = (r && r.error) || 'Check failed';
+								infoSpan.textContent = (r && api.translateMsg(r.error)) || _('Check failed');
 							}
 						});
 					} }, _('Check')),

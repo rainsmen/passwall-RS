@@ -350,3 +350,37 @@ msgstr "刷新"
 
 msgid "Clear Logs"
 msgstr "清空日志"
+
+msgid "Active"
+msgstr "当前使用"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Timeout"
+msgstr "超时"
+
+msgid "Update available"
+msgstr "有新版本"
+
+msgid "Latest"
+msgstr "已是最新"
+
+msgid "Check failed"
+msgstr "检查失败"
+
+msgid "Legacy PassWall nftables table (inet passwall) has active proxy rules. Stop /etc/init.d/passwall before starting passwall-rs."
+msgstr "旧版 PassWall 的 nftables 表（inet passwall）存在活跃代理规则，请先停止旧版 PassWall（/etc/init.d/passwall stop）再启动 passwall-rs。"
+
+msgid "Standalone tachyon daemon (/etc/init.d/tachyon) is currently running. Stop it before starting passwall-rs to avoid DNS/TProxy conflicts."
+msgstr "独立的 tachyon 守护进程（/etc/init.d/tachyon）正在运行，请先停止该服务以避免 DNS 与 TProxy 冲突。"
+
+msgid "Legacy PassWall proxy processes (/tmp/etc/passwall/bin/) are currently running. Stop /etc/init.d/passwall first."
+msgstr "旧版 PassWall 代理进程（/tmp/etc/passwall/bin/）正在运行，请先停止旧版 PassWall（/etc/init.d/passwall stop）。"
+
+msgid "No active proxy node configured"
+msgstr "尚未选择代理节点"
+
+msgid "Redirect mode with Tachyon requires ipt2socks, or switch tcp_proxy_way to tproxy."
+msgstr "Tachyon 在 Redirect 模式下需要 ipt2socks，建议将 TCP 转发方式切换为 TProxy。"
+

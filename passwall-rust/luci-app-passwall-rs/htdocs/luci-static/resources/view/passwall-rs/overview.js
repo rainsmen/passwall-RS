@@ -25,7 +25,7 @@ return view.extend({
 		if (status.conflicts && status.conflicts.has_conflict) {
 			conflictBanner = E('div', { 'class': 'alert-message warning', 'style': 'margin-bottom:1rem;' }, [
 				E('strong', {}, _('Conflict Detected: ')),
-				E('span', {}, (status.conflicts.conflicts || []).join(' | '))
+				E('span', {}, (status.conflicts.conflicts || []).map(function(c) { return api.translateMsg(c); }).join(' | '))
 			]);
 		}
 
@@ -129,7 +129,7 @@ return view.extend({
 			return api.post(endpoint, {}).then(function(res) {
 				ui.hideModal();
 				if (res && res.error) {
-					ui.addNotification(null, E('p', {}, res.error), 'danger');
+					ui.addNotification(null, E('p', {}, api.translateMsg(res.error)), 'danger');
 				} else {
 					window.location.reload();
 				}
