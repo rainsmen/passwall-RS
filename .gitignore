@@ -1,8 +1,9 @@
 # Local dev tools & downloaded binaries
 .tools/
 
-# Rust build artifacts
+# Rust build artifacts & release packages
 passwall-rust/target/
+dist/
 
 # Temporary test outputs
 *.tmp
