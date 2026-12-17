@@ -16,23 +16,31 @@ return view.extend({
 		var cfg = data[1] || {};
 		var tachyonInfo = comps.find(function(c) { return c.name === 'tachyon'; }) || {};
 
+		var colgroup = E('colgroup', {}, [
+			E('col', { 'style': 'width:14%;' }),
+			E('col', { 'style': 'width:26%;' }),
+			E('col', { 'style': 'width:14%;' }),
+			E('col', { 'style': 'width:46%;' })
+		]);
+
 		var rows = [
+			colgroup,
 			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th left', 'style': 'width:14%;' }, _('Component')),
-				E('th', { 'class': 'th left', 'style': 'width:26%;' }, _('Path')),
-				E('th', { 'class': 'th left', 'style': 'width:14%;' }, _('Version')),
-				E('th', { 'class': 'th left', 'style': 'width:46%;' }, _('Actions'))
+				E('th', { 'class': 'th', 'style': 'text-align:left;' }, _('Component')),
+				E('th', { 'class': 'th', 'style': 'text-align:left;' }, _('Path')),
+				E('th', { 'class': 'th', 'style': 'text-align:left;' }, _('Version')),
+				E('th', { 'class': 'th', 'style': 'text-align:left;' }, _('Actions'))
 			])
 		];
 
 		comps.forEach(function(c) {
-			var infoSpan = E('span', { 'style': 'margin-left:6px;min-width:0;word-break:break-word;font-size:12px;' }, '');
+			var infoSpan = E('span', { 'style': 'margin-left:6px;min-width:0;word-break:break-word;font-size:12px;text-align:left;' }, '');
 			rows.push(E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td left', 'style': 'overflow-wrap:anywhere;' }, c.name),
-				E('td', { 'class': 'td left', 'style': 'overflow-wrap:anywhere;' }, c.path),
-				E('td', { 'class': 'td left', 'style': 'white-space:nowrap;' }, c.installed ? c.version : _('Not installed')),
-				E('td', { 'class': 'td left' }, [
-					E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
+				E('td', { 'class': 'td', 'style': 'text-align:left;overflow-wrap:anywhere;' }, c.name),
+				E('td', { 'class': 'td', 'style': 'text-align:left;overflow-wrap:anywhere;' }, c.path),
+				E('td', { 'class': 'td', 'style': 'text-align:left;white-space:nowrap;' }, c.installed ? c.version : _('Not installed')),
+				E('td', { 'class': 'td', 'style': 'text-align:left;' }, [
+					E('div', { 'style': 'display:flex;align-items:center;justify-content:flex-start;gap:6px;flex-wrap:wrap;width:100%;' }, [
 						E('button', { 'class': 'btn cbi-button cbi-button-action', 'style': 'flex-shrink:0;', 'click': function() {
 							infoSpan.textContent = _('Checking...');
 							api.post('/api/v1/components/check', { component: c.name }).then(function(r) {
