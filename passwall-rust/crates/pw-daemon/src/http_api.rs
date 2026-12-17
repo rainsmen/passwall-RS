@@ -2,7 +2,7 @@ use crate::supervisor::Supervisor;
 use pw_model::{AclRule, GlobalConfig, Node, ShuntRule, SocksService, Subscription, uci};
 use pw_sub::component::{check_component_update, curl_get, list_components, update_component};
 use pw_sub::rules::update_rule;
-use pw_sub::tester::{tcp_ping_nodes, url_test_node};
+use pw_sub::tester::{parse_curl_metrics, tcp_ping_nodes, url_test_node};
 use pw_sub::uri::{InstalledCores, parse_subscription_payload};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -493,7 +493,6 @@ fn probe_sites(only: Option<&str>) -> Vec<Value> {
             continue;
         }
         handles.push(std::thread::spawn(move || {
-            let start = std::time::Instant::now();
             let out = std::process::Command::new("curl")
                 .args([
                     "-I",
@@ -501,23 +500,32 @@ fn probe_sites(only: Option<&str>) -> Vec<Value> {
                     "-k",
                     "-o",
                     "/dev/null",
+                    "-A",
+                    "Mozilla/5.0",
                     "--connect-timeout",
                     "3",
                     "--max-time",
                     "5",
                     "-w",
-                    "%{http_code}",
+                    "%{http_code}:%{time_pretransfer}:%{time_starttransfer}",
                     url,
                 ])
                 .output();
-            let rtt_ms = start.elapsed().as_millis() as u64;
             match out {
                 Ok(o) if o.status.success() => {
-                    let code: u16 = String::from_utf8_lossy(&o.stdout).trim().parse().unwrap_or(0);
-                    let ok = (200..400).contains(&code);
-                    json!({ "id": id, "name": name, "ok": ok, "status_code": code, "rtt_ms": rtt_ms })
+                    let text = String::from_utf8_lossy(&o.stdout);
+                    let (code, rtt_ms, handshake_ms) = parse_curl_metrics(&text);
+                    let ok = (200..600).contains(&code) && rtt_ms.is_some();
+                    json!({
+                        "id": id,
+                        "name": name,
+                        "ok": ok,
+                        "status_code": code,
+                        "rtt_ms": rtt_ms.unwrap_or(0),
+                        "handshake_ms": handshake_ms.unwrap_or(0)
+                    })
                 }
-                _ => json!({ "id": id, "name": name, "ok": false, "status_code": 0, "rtt_ms": rtt_ms }),
+                _ => json!({ "id": id, "name": name, "ok": false, "status_code": 0, "rtt_ms": 0, "handshake_ms": 0 }),
             }
         }));
     }

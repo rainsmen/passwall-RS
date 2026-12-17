@@ -63,4 +63,17 @@ mod tests {
         assert_eq!(nodes[2].protocol, Protocol::Amneziawg);
         assert_eq!(nodes[3].protocol, Protocol::Naive);
     }
+
+    #[test]
+    fn parse_curl_timing_excludes_handshake() {
+        let (code, rtt, hs) = super::tester::parse_curl_metrics("200:0.031685:0.036528");
+        assert_eq!(code, 200);
+        assert_eq!(rtt, Some(5));
+        assert_eq!(hs, Some(32));
+        let (code2, rtt2, hs2) = super::tester::parse_curl_metrics("204:0.592636:0.871261");
+        assert_eq!(code2, 204);
+        assert_eq!(rtt2, Some(279));
+        assert_eq!(hs2, Some(593));
+        assert_eq!(super::tester::parse_curl_metrics("000:0.000000:0.000000"), (0, None, None));
+    }
 }

@@ -424,7 +424,9 @@ return view.extend({
 				var res = r && r.result;
 				if (res && res.ok) {
 					cell.textContent = '';
-					cell.appendChild(fmtRttSpan(res.rtt_ms));
+					var span = fmtRttSpan(res.rtt_ms);
+					if (res.handshake_ms != null) span.title = _('Handshake: %d ms').format(res.handshake_ms);
+					cell.appendChild(span);
 				} else {
 					cell.textContent = (res && res.error) || _('Failed');
 				}

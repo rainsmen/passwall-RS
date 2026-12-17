@@ -11,6 +11,8 @@ pub struct PingResult {
     pub node_id: String,
     pub ok: bool,
     pub rtt_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handshake_ms: Option<u64>,
     pub status_code: Option<u16>,
     pub error: Option<String>,
 }
@@ -34,6 +36,7 @@ pub async fn tcp_ping_nodes(nodes: &[Node], timeout_ms: u64) -> Vec<PingResult> 
                     node_id: id,
                     ok: true,
                     rtt_ms: Some(start.elapsed().as_millis() as u64),
+                    handshake_ms: None,
                     status_code: None,
                     error: None,
                 },
@@ -41,6 +44,7 @@ pub async fn tcp_ping_nodes(nodes: &[Node], timeout_ms: u64) -> Vec<PingResult> 
                     node_id: id,
                     ok: false,
                     rtt_ms: None,
+                    handshake_ms: None,
                     status_code: None,
                     error: Some(e.to_string()),
                 },
@@ -48,6 +52,7 @@ pub async fn tcp_ping_nodes(nodes: &[Node], timeout_ms: u64) -> Vec<PingResult> 
                     node_id: id,
                     ok: false,
                     rtt_ms: None,
+                    handshake_ms: None,
                     status_code: None,
                     error: Some("timeout".into()),
                 },
@@ -72,6 +77,7 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
             node_id: node_id.into(),
             ok: false,
             rtt_ms: None,
+            handshake_ms: None,
             status_code: None,
             error: Some("node not found".into()),
         };
@@ -82,6 +88,7 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
             node_id: node_id.into(),
             ok: false,
             rtt_ms: None,
+            handshake_ms: None,
             status_code: None,
             error: Some("no free local port".into()),
         };
@@ -108,6 +115,7 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
                 node_id: node_id.into(),
                 ok: false,
                 rtt_ms: None,
+                handshake_ms: None,
                 status_code: None,
                 error: Some(e.to_string()),
             };
@@ -119,6 +127,7 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
             node_id: node_id.into(),
             ok: false,
             rtt_ms: None,
+            handshake_ms: None,
             status_code: None,
             error: Some(e.to_string()),
         };
@@ -137,6 +146,7 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
                 node_id: node_id.into(),
                 ok: false,
                 rtt_ms: None,
+                handshake_ms: None,
                 status_code: None,
                 error: Some(format!("spawn {}: {e}", bin.display())),
             };
@@ -151,7 +161,6 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    let start = Instant::now();
     let curl_out = Command::new("curl")
         .args([
             "-I",
@@ -159,6 +168,8 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
             "-k",
             "-o",
             "/dev/null",
+            "-A",
+            "Mozilla/5.0",
             "--connect-timeout",
             "4",
             "--max-time",
@@ -166,7 +177,7 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
             "-x",
             &format!("socks5h://127.0.0.1:{local_port}"),
             "-w",
-            "%{http_code}",
+            "%{http_code}:%{time_pretransfer}:%{time_starttransfer}",
             probe_url,
         ])
         .output()
@@ -178,15 +189,14 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
 
     match curl_out {
         Ok(out) => {
-            let code = String::from_utf8_lossy(&out.stdout)
-                .trim()
-                .parse::<u16>()
-                .unwrap_or(0);
-            let ok = code == 200 || code == 204;
+            let text = String::from_utf8_lossy(&out.stdout);
+            let (code, rtt_ms, handshake_ms) = parse_curl_metrics(&text);
+            let ok = (200..400).contains(&code) && rtt_ms.is_some();
             PingResult {
                 node_id: node_id.into(),
                 ok,
-                rtt_ms: ok.then(|| start.elapsed().as_millis() as u64),
+                rtt_ms: ok.then(|| rtt_ms.unwrap_or(0)),
+                handshake_ms: ok.then(|| handshake_ms.unwrap_or(0)),
                 status_code: Some(code),
                 error: if ok { None } else { Some(format!("HTTP {code}")) },
             }
@@ -195,9 +205,31 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
             node_id: node_id.into(),
             ok: false,
             rtt_ms: None,
+            handshake_ms: None,
             status_code: None,
             error: Some(e.to_string()),
         },
+    }
+}
+
+/// Parse curl `-w "%{http_code}:%{time_pretransfer}:%{time_starttransfer}"` output.
+/// Matches legacy PassWall formula: HTTP RTT = (starttransfer - pretransfer) * 1000 ms,
+/// handshake = pretransfer * 1000 ms (excluding curl process startup overhead).
+pub fn parse_curl_metrics(raw: &str) -> (u16, Option<u64>, Option<u64>) {
+    let mut parts = raw.trim().split(':');
+    let code = parts
+        .next()
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    let pre = parts.next().and_then(|s| s.parse::<f64>().ok());
+    let start = parts.next().and_then(|s| s.parse::<f64>().ok());
+    match (pre, start) {
+        (Some(p), Some(s)) if p >= 0.0 && s > 0.0 && s >= p => {
+            let rtt = ((s - p) * 1000.0).round() as u64;
+            let hs = (p * 1000.0).round() as u64;
+            (code, Some(rtt.max(1)), Some(hs))
+        }
+        _ => (code, None, None),
     }
 }
 

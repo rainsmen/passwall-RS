@@ -471,6 +471,12 @@ msgstr "点击检测"
 msgid "Click to re-test"
 msgstr "点击重新检测"
 
+msgid "HTTP RTT: %d ms | Handshake: %d ms (Click to re-test)"
+msgstr "HTTP 延迟: %d ms | 建连与握手: %d ms（点击重测）"
+
+msgid "Handshake: %d ms"
+msgstr "建连与握手: %d ms"
+
 msgid "Unreachable"
 msgstr "连接失败"
 
