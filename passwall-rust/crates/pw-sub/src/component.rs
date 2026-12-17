@@ -3,9 +3,16 @@ use pw_model::{AppConfig, TachyonVariant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
+
+type VerCacheEntry = (u64, u64, String);
+static VERSION_CACHE: OnceLock<Mutex<HashMap<String, VerCacheEntry>>> = OnceLock::new();
+static ARCH_CACHE: OnceLock<String> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ComponentStatus {
@@ -31,29 +38,33 @@ pub struct ComponentCheckResult {
 }
 
 pub fn detect_arch() -> String {
-    let machine = Command::new("uname")
-        .arg("-m")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    if machine.starts_with("armv7") {
-        return "armv7".into();
-    }
-    if machine.starts_with("armv6") {
-        return "armv6".into();
-    }
-    if machine.starts_with('i') && machine.ends_with("86") {
-        return "x86".into();
-    }
-    if machine == "mips" {
-        if let Ok(rel) = fs::read_to_string("/etc/openwrt_release") {
-            if rel.contains("mipsel") {
-                return "mipsel".into();
+    ARCH_CACHE
+        .get_or_init(|| {
+            let machine = Command::new("uname")
+                .arg("-m")
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default();
+            if machine.starts_with("armv7") {
+                return "armv7".into();
             }
-        }
-    }
-    machine
+            if machine.starts_with("armv6") {
+                return "armv6".into();
+            }
+            if machine.starts_with('i') && machine.ends_with("86") {
+                return "x86".into();
+            }
+            if machine == "mips" {
+                if let Ok(rel) = fs::read_to_string("/etc/openwrt_release") {
+                    if rel.contains("mipsel") {
+                        return "mipsel".into();
+                    }
+                }
+            }
+            machine
+        })
+        .clone()
 }
 
 pub fn tachyon_supports_perf(arch: &str) -> bool {
@@ -129,9 +140,26 @@ pub fn compare_semver(a: &str, b: &str) -> Ordering {
 }
 
 pub fn get_local_version(component: &str, path: &str) -> String {
-    if !Path::new(path).exists() {
+    let p = Path::new(path);
+    let Ok(meta) = fs::metadata(p) else {
         return String::new();
+    };
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let cache_key = (meta.len(), mtime);
+    let cache = VERSION_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((saved_len, saved_mtime, saved_ver)) = guard.get(path) {
+            if (*saved_len, *saved_mtime) == cache_key {
+                return saved_ver.clone();
+            }
+        }
     }
+
     let args: &[&str] = match component {
         "tachyon" | "sing-box" | "xray" => &["version"],
         "geoview" => &["-version"],
@@ -143,13 +171,17 @@ pub fn get_local_version(component: &str, path: &str) -> String {
     };
     let text = String::from_utf8_lossy(&out.stdout);
     let first = text.lines().next().unwrap_or("").trim();
-    match component {
+    let ver = match component {
         "tachyon" | "xray" | "geoview" | "chinadns-ng" => {
             first.split_whitespace().nth(1).unwrap_or("").to_string()
         }
         "sing-box" => first.split_whitespace().nth(2).unwrap_or("").to_string(),
         _ => first.to_string(),
+    };
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(path.to_string(), (cache_key.0, cache_key.1, ver.clone()));
     }
+    ver
 }
 
 pub fn list_components(apps: &AppConfig) -> Vec<ComponentStatus> {
@@ -460,36 +492,73 @@ fn find_extracted_binary(dir: &Path, component: &str) -> Option<std::path::PathB
 }
 
 pub fn curl_get(url: &str, gh_proxy: &str) -> Result<String, SubError> {
-    let final_url = apply_gh_proxy(url, gh_proxy);
-    let out = Command::new("curl")
-        .args(["-fsSLk", "--connect-timeout", "8", "--max-time", "30", &final_url])
-        .output()?;
-    if !out.status.success() {
-        return Err(SubError::Curl(
-            String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        ));
+    let run = |target: &str| -> Result<String, SubError> {
+        let out = Command::new("curl")
+            .args([
+                "-fsSLk",
+                "--connect-timeout",
+                "6",
+                "--max-time",
+                "16",
+                target,
+            ])
+            .output()?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(SubError::Curl(format!("{stderr} ({target})")));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    // GitHub API often rejects generic download proxies; prefer direct for api.github.com with proxy fallback.
+    if url.starts_with("https://api.github.com/") {
+        match run(url) {
+            Ok(body) => return Ok(body),
+            Err(direct_err) => {
+                let proxied = apply_gh_proxy(url, gh_proxy);
+                if proxied != url {
+                    if let Ok(body) = run(&proxied) {
+                        return Ok(body);
+                    }
+                }
+                return Err(direct_err);
+            }
+        }
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    let final_url = apply_gh_proxy(url, gh_proxy);
+    run(&final_url)
 }
 
 pub fn curl_download(url: &str, dest: &Path, gh_proxy: &str) -> Result<(), SubError> {
+    curl_download_with_timeout(url, dest, gh_proxy, 180)
+}
+
+pub fn curl_download_with_timeout(
+    url: &str,
+    dest: &Path,
+    gh_proxy: &str,
+    max_secs: u32,
+) -> Result<(), SubError> {
     let final_url = apply_gh_proxy(url, gh_proxy);
+    let max_s = max_secs.to_string();
     let out = Command::new("curl")
         .args([
             "-fsSLk",
             "--connect-timeout",
+            "6",
+            "--speed-limit",
+            "1024",
+            "--speed-time",
             "8",
             "--max-time",
-            "300",
+            &max_s,
             "-o",
             &dest.display().to_string(),
             &final_url,
         ])
         .output()?;
     if !out.status.success() {
-        return Err(SubError::Curl(
-            String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        ));
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(SubError::Curl(format!("{stderr} ({final_url})")));
     }
     Ok(())
 }

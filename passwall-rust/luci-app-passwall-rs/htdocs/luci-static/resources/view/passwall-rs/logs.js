@@ -1,6 +1,6 @@
 'use strict';
 'require view';
-'require view.passwall-rs.api as api';
+'require view.passwall-rs.client as api';
 
 return view.extend({
 	load: function() {

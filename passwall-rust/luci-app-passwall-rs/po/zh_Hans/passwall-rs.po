@@ -384,3 +384,70 @@ msgstr "尚未选择代理节点"
 msgid "Redirect mode with Tachyon requires ipt2socks, or switch tcp_proxy_way to tproxy."
 msgstr "Tachyon 在 Redirect 模式下需要 ipt2socks，建议将 TCP 转发方式切换为 TProxy。"
 
+msgid "Direct (No mirror)"
+msgstr "直接连接（不使用镜像）"
+
+msgid "Custom URL"
+msgstr "自定义地址"
+
+msgid "Request failed"
+msgstr "请求失败"
+
+msgid "Request timed out. If proxy is off, please select a GitHub mirror first."
+msgstr "请求超时。如果当前未开启代理，请先选择一个 GitHub 加速镜像再试。"
+
+msgid "Proxy Mode Preset"
+msgstr "代理模式预设"
+
+msgid "Bypass China Mainland (Recommended)"
+msgstr "绕过中国大陆 / 大陆白名单（推荐）"
+
+msgid "GFW List Only"
+msgstr "仅代理 GFW 列表"
+
+msgid "Global Proxy"
+msgstr "全局代理"
+
+msgid "Return to China (Proxy China List Only)"
+msgstr "回国模式（仅代理中国列表）"
+
+msgid "Custom Combination"
+msgstr "自定义组合"
+
+msgid "Bypass China Mainland = China List Direct + GFW List On + TCP/UDP Default Proxy."
+msgstr "绕过中国大陆 = 中国列表选「直连」+ 启用 GFW 列表 + TCP/UDP 默认模式均选「代理」。"
+
+msgid "When proxy is off, select a GitHub mirror (e.g. gh-proxy.org) before updating rules."
+msgstr "未开启代理时，建议先选择一个 GitHub 加速镜像（如 gh-proxy.org）再点击更新规则。"
+
+msgid "Save Rule Settings"
+msgstr "保存规则配置"
+
+msgid "Rule settings saved."
+msgstr "规则配置已保存。"
+
+msgid "Try selecting a GitHub mirror above when proxy is off."
+msgstr "若当前未开启代理，请先在上方选择 GitHub 加速镜像后重试。"
+
+msgid "Add Shunt Rule"
+msgstr "新增分流规则"
+
+msgid "Edit Shunt Rule"
+msgstr "编辑分流规则"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Rule display name"
+msgstr "规则显示名称"
+
+msgid "Domain List (one per line, supports geosite:tag)"
+msgstr "域名列表（每行一条，支持 geosite:标签）"
+
+msgid "IP List (one per line, supports geoip:tag / CIDR)"
+msgstr "IP 列表（每行一条，支持 geoip:标签 / CIDR 网段）"
+
+msgid "Shunt rules define domain/IP groups (e.g. OpenAI, Netflix, Direct, AD) used by Shunt nodes for fine-grained routing. Basic Bypass China mode works automatically via Overview without adding shunt rules."
+msgstr "分流规则用于定义细分域名/IP 分组（如 OpenAI、Netflix、广告拦截等），供分流节点（_shunt）做精细路由；日常「绕过中国大陆」只需在概览页设置即可自动生效，无需额外在此添加。"
+
+

@@ -237,20 +237,37 @@ async fn dispatch(method: &str, path: &str, body: &[u8], sup: SharedSup) -> (u16
                 )
             };
             let cores = detect_installed_cores(&cfg);
-            let mut total = 0usize;
-            for sub in &subs {
-                if target_id.as_deref().is_some_and(|tid| tid != sub.id) {
-                    continue;
-                }
-                if let Ok(raw) = curl_get(&sub.url, &cfg.apps.gh_proxy_url) {
-                    let parsed = parse_subscription_payload(&raw, &sub.remark, 2, &cfg.subscribe, Some(sub), &cores);
-                    if !parsed.is_empty() {
-                        nodes.retain(|n| !(n.add_mode == 2 && n.group.eq_ignore_ascii_case(&sub.remark)));
-                        total += parsed.len();
-                        nodes.extend(parsed);
+            let fetched = tokio::task::spawn_blocking(move || {
+                let mut total = 0usize;
+                for sub in &subs {
+                    if target_id.as_deref().is_some_and(|tid| tid != sub.id) {
+                        continue;
+                    }
+                    if let Ok(raw) = curl_get(&sub.url, &cfg.apps.gh_proxy_url) {
+                        let parsed = parse_subscription_payload(
+                            &raw,
+                            &sub.remark,
+                            2,
+                            &cfg.subscribe,
+                            Some(sub),
+                            &cores,
+                        );
+                        if !parsed.is_empty() {
+                            nodes.retain(|n| {
+                                !(n.add_mode == 2 && n.group.eq_ignore_ascii_case(&sub.remark))
+                            });
+                            total += parsed.len();
+                            nodes.extend(parsed);
+                        }
                     }
                 }
-            }
+                (nodes, total)
+            })
+            .await;
+            let (nodes, total) = match fetched {
+                Ok(pair) => pair,
+                Err(e) => return (500, json!({ "ok": false, "error": e.to_string() })),
+            };
             let s = sup.lock().await;
             match s.store.save_nodes(&nodes) {
                 Ok(()) => (200, json!({ "ok": true, "synced_nodes": total })),
@@ -259,10 +276,19 @@ async fn dispatch(method: &str, path: &str, body: &[u8], sup: SharedSup) -> (u16
         }
         ("POST", "/api/v1/rules/update") => {
             let v: Value = serde_json::from_slice(body).unwrap_or_default();
-            let target = v.get("target").and_then(Value::as_str).unwrap_or("gfwlist");
+            let target = v
+                .get("target")
+                .and_then(Value::as_str)
+                .unwrap_or("gfwlist")
+                .to_string();
             let cfg = { sup.lock().await.store.load_config().unwrap_or_default() };
-            match update_rule(target, &cfg.rules, &cfg.apps.gh_proxy_url) {
-                Ok(dest) => (200, json!({ "ok": true, "path": dest })),
+            let res = tokio::task::spawn_blocking(move || {
+                update_rule(&target, &cfg.rules, &cfg.apps.gh_proxy_url)
+            })
+            .await;
+            match res {
+                Ok(Ok(dest)) => (200, json!({ "ok": true, "path": dest })),
+                Ok(Err(e)) => (500, json!({ "ok": false, "error": e.to_string() })),
                 Err(e) => (500, json!({ "ok": false, "error": e.to_string() })),
             }
         }
@@ -293,23 +319,36 @@ async fn dispatch(method: &str, path: &str, body: &[u8], sup: SharedSup) -> (u16
         }
         ("GET", "/api/v1/components") => {
             let cfg = { sup.lock().await.store.load_config().unwrap_or_default() };
-            (200, json!(list_components(&cfg.apps)))
+            match tokio::task::spawn_blocking(move || list_components(&cfg.apps)).await {
+                Ok(list) => (200, json!(list)),
+                Err(e) => (500, json!({ "ok": false, "error": e.to_string() })),
+            }
         }
         ("POST", "/api/v1/components/check") => {
             let v: Value = serde_json::from_slice(body).unwrap_or_default();
-            let comp = v.get("component").and_then(Value::as_str).unwrap_or("tachyon");
+            let comp = v
+                .get("component")
+                .and_then(Value::as_str)
+                .unwrap_or("tachyon")
+                .to_string();
             let cfg = { sup.lock().await.store.load_config().unwrap_or_default() };
-            match check_component_update(comp, &cfg.apps) {
-                Ok(res) => (200, json!({ "ok": true, "data": res })),
+            match tokio::task::spawn_blocking(move || check_component_update(&comp, &cfg.apps)).await {
+                Ok(Ok(res)) => (200, json!({ "ok": true, "data": res })),
+                Ok(Err(e)) => (500, json!({ "ok": false, "error": e.to_string() })),
                 Err(e) => (500, json!({ "ok": false, "error": e.to_string() })),
             }
         }
         ("POST", "/api/v1/components/update") => {
             let v: Value = serde_json::from_slice(body).unwrap_or_default();
-            let comp = v.get("component").and_then(Value::as_str).unwrap_or("tachyon");
+            let comp = v
+                .get("component")
+                .and_then(Value::as_str)
+                .unwrap_or("tachyon")
+                .to_string();
             let cfg = { sup.lock().await.store.load_config().unwrap_or_default() };
-            match update_component(comp, &cfg.apps) {
-                Ok(res) => (200, json!({ "ok": true, "data": res })),
+            match tokio::task::spawn_blocking(move || update_component(&comp, &cfg.apps)).await {
+                Ok(Ok(res)) => (200, json!({ "ok": true, "data": res })),
+                Ok(Err(e)) => (500, json!({ "ok": false, "error": e.to_string() })),
                 Err(e) => (500, json!({ "ok": false, "error": e.to_string() })),
             }
         }

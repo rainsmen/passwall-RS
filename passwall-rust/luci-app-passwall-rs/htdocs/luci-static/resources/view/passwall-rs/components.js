@@ -1,7 +1,7 @@
 'use strict';
 'require view';
 'require ui';
-'require view.passwall-rs.api as api';
+'require view.passwall-rs.client as api';
 
 return view.extend({
 	load: function() {
@@ -12,7 +12,7 @@ return view.extend({
 	},
 
 	render: function(data) {
-		var comps = Array.isArray(data[0]) ? data[0] : [];
+		var comps = api.asList(data[0]);
 		var cfg = data[1] || {};
 		var tachyonInfo = comps.find(function(c) { return c.name === 'tachyon'; }) || {};
 
@@ -40,6 +40,8 @@ return view.extend({
 							} else {
 								infoSpan.textContent = (r && api.translateMsg(r.error)) || _('Check failed');
 							}
+						}).catch(function(err) {
+							infoSpan.textContent = api.errText(err);
 						});
 					} }, _('Check')),
 					E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': function() {
@@ -47,7 +49,10 @@ return view.extend({
 						api.post('/api/v1/components/update', { component: c.name }).then(function(r) {
 							ui.hideModal();
 							if (r && r.ok) window.location.reload();
-							else ui.addNotification(null, E('p', {}, (r && r.error) || _('Update failed')), 'danger');
+							else ui.addNotification(null, E('p', {}, (r && api.translateMsg(r.error)) || _('Update failed')), 'danger');
+						}).catch(function(err) {
+							ui.hideModal();
+							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
 						});
 					} }, _('Update')),
 					infoSpan
@@ -64,7 +69,7 @@ return view.extend({
 		}
 		var variantSel = E('select', { 'class': 'cbi-input-select' }, variantOpts);
 		var betaCb = E('input', { 'type': 'checkbox', 'checked': cfg.apps && cfg.apps.tachyon_prerelease ? 'checked' : null });
-		var proxyIn = E('input', { 'class': 'cbi-input-text', 'value': (cfg.apps && cfg.apps.gh_proxy_url) || '', 'placeholder': 'https://gh-proxy.org' });
+		var ghProxyCtl = api.buildGhProxyControl(cfg.apps && cfg.apps.gh_proxy_url);
 
 		var helpBtn = E('a', {
 			'href': 'javascript:void(0)',
@@ -82,16 +87,18 @@ return view.extend({
 		var settingsTable = E('table', { 'class': 'table' }, [
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '25%' }, [ _('Tachyon Build Variant'), helpBtn ]), E('td', { 'class': 'td left' }, variantSel) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Tachyon Include Pre-release (Beta)')), E('td', { 'class': 'td left' }, betaCb) ]),
-			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('GitHub Proxy')), E('td', { 'class': 'td left' }, proxyIn) ])
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('GitHub Proxy')), E('td', { 'class': 'td left' }, ghProxyCtl.el) ])
 		]);
 
 		var saveBtn = E('button', { 'class': 'btn cbi-button cbi-button-apply', 'style': 'margin-top:.75rem;', 'click': function() {
 			cfg.apps = cfg.apps || {};
 			cfg.apps.tachyon_variant = variantSel.value;
 			cfg.apps.tachyon_prerelease = betaCb.checked;
-			cfg.apps.gh_proxy_url = proxyIn.value;
+			cfg.apps.gh_proxy_url = ghProxyCtl.getValue();
 			api.put('/api/v1/config', cfg).then(function() {
 				ui.addNotification(null, E('p', {}, _('Component settings saved.')), 'info');
+			}).catch(function(err) {
+				ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
 			});
 		} }, _('Save Settings'));
 

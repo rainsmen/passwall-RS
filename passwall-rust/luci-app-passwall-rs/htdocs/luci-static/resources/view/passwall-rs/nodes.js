@@ -1,7 +1,7 @@
 'use strict';
 'require view';
 'require ui';
-'require view.passwall-rs.api as api';
+'require view.passwall-rs.client as api';
 
 return view.extend({
 	load: function() {
@@ -12,7 +12,7 @@ return view.extend({
 	},
 
 	render: function(data) {
-		var nodes = Array.isArray(data[0]) ? data[0] : [];
+		var nodes = api.asList(data[0]);
 		var cfg = data[1] || {};
 		var pingCells = {};
 		var urlCells = {};
@@ -49,6 +49,8 @@ return view.extend({
 						api.post('/api/v1/test/url', { id: n.id }).then(function(r) {
 							var res = r && r.result;
 							uCell.textContent = (res && res.ok) ? (res.rtt_ms + ' ms') : ((res && res.error) || _('Failed'));
+						}).catch(function(err) {
+							uCell.textContent = api.errText(err);
 						});
 					} }, _('URL Test')),
 					E('button', { 'class': 'btn cbi-button cbi-button-apply', 'style': 'margin-right:4px;', 'click': function() {
@@ -56,10 +58,14 @@ return view.extend({
 						api.put('/api/v1/config', cfg).then(function() { return api.post('/api/v1/service/reload', {}); }).then(function(r) {
 							if (r && r.error) ui.addNotification(null, E('p', {}, api.translateMsg(r.error)), 'danger');
 							else window.location.reload();
+						}).catch(function(err) {
+							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
 						});
 					} }, _('Use')),
 					E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() {
-						api.del('/api/v1/nodes/' + encodeURIComponent(n.id)).then(function() { window.location.reload(); });
+						api.del('/api/v1/nodes/' + encodeURIComponent(n.id)).then(function() { window.location.reload(); }).catch(function(err) {
+							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+						});
 					} }, _('Delete'))
 				])
 			]));
@@ -76,7 +82,10 @@ return view.extend({
 						api.post('/api/v1/nodes/import-uri', { links: ta.value, group: '' }).then(function(r) {
 							ui.hideModal();
 							if (r && r.ok) window.location.reload();
-							else ui.addNotification(null, E('p', {}, (r && r.error) || _('Import failed')), 'danger');
+							else ui.addNotification(null, E('p', {}, (r && api.translateMsg(r.error)) || _('Import failed')), 'danger');
+						}).catch(function(err) {
+							ui.hideModal();
+							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
 						});
 					} }, _('Import'))
 				])
@@ -90,6 +99,8 @@ return view.extend({
 					var cell = pingCells[item.node_id];
 					if (cell) cell.textContent = item.ok ? (item.rtt_ms + ' ms') : (item.error === 'timeout' ? _('Timeout') : (item.error || _('Failed')));
 				});
+			}).catch(function(err) {
+				ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
 			});
 		} }, _('TCP Ping All'));
 

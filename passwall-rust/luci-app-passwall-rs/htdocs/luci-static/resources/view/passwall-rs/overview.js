@@ -1,7 +1,27 @@
 'use strict';
 'require view';
 'require ui';
-'require view.passwall-rs.api as api';
+'require view.passwall-rs.client as api';
+
+var PRESETS = {
+	chn_whitelist: { chn_list: 'direct', use_gfw_list: true, tcp_proxy_mode: 'proxy', udp_proxy_mode: 'proxy' },
+	gfw: { chn_list: '0', use_gfw_list: true, tcp_proxy_mode: 'disable', udp_proxy_mode: 'disable' },
+	global: { chn_list: '0', use_gfw_list: false, tcp_proxy_mode: 'proxy', udp_proxy_mode: 'proxy' },
+	return_chn: { chn_list: 'proxy', use_gfw_list: false, tcp_proxy_mode: 'disable', udp_proxy_mode: 'disable' }
+};
+
+function detectPreset(p) {
+	var chn = p.chn_list || 'direct';
+	var gfw = p.use_gfw_list !== false;
+	var tcp = p.tcp_proxy_mode || 'proxy';
+	var udp = p.udp_proxy_mode || 'proxy';
+	for (var k in PRESETS) {
+		var t = PRESETS[k];
+		if (t.chn_list === chn && t.use_gfw_list === gfw && t.tcp_proxy_mode === tcp && t.udp_proxy_mode === udp)
+			return k;
+	}
+	return 'custom';
+}
 
 return view.extend({
 	load: function() {
@@ -15,7 +35,7 @@ return view.extend({
 	render: function(data) {
 		var status = data[0] || {};
 		var cfg = data[1] || {};
-		var nodes = Array.isArray(data[2]) ? data[2] : [];
+		var nodes = api.asList(data[2]);
 		cfg.dns = cfg.dns || {};
 		cfg.forwarding = cfg.forwarding || {};
 		cfg.proxy = cfg.proxy || {};
@@ -66,6 +86,59 @@ return view.extend({
 			E('option', { 'value': 'redirect', 'selected': cfg.forwarding.tcp_proxy_way === 'redirect' ? 'selected' : null }, 'Redirect')
 		]);
 
+		var curPreset = detectPreset(cfg.proxy);
+		var presetSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-proxy-preset' }, [
+			['chn_whitelist', _('Bypass China Mainland (Recommended)')],
+			['gfw', _('GFW List Only')],
+			['global', _('Global Proxy')],
+			['return_chn', _('Return to China (Proxy China List Only)')],
+			['custom', _('Custom Combination')]
+		].map(function(pair) {
+			return E('option', { 'value': pair[0], 'selected': curPreset === pair[0] ? 'selected' : null }, pair[1]);
+		}));
+
+		var chnListSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-chn-list' }, [
+			['direct', _('Direct Connection')],
+			['proxy', _('Proxy')],
+			['0', _('Disable')]
+		].map(function(pair) {
+			return E('option', { 'value': pair[0], 'selected': (cfg.proxy.chn_list || 'direct') === pair[0] ? 'selected' : null }, pair[1]);
+		}));
+		var gfwCb = E('input', { 'type': 'checkbox', 'id': 'pw-use-gfw', 'checked': cfg.proxy.use_gfw_list !== false ? 'checked' : null });
+		var tcpModeSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-tcp-mode' }, [
+			['proxy', _('Proxy')],
+			['disable', _('No Proxy')]
+		].map(function(pair) {
+			return E('option', { 'value': pair[0], 'selected': (cfg.proxy.tcp_proxy_mode || 'proxy') === pair[0] ? 'selected' : null }, pair[1]);
+		}));
+		var udpModeSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-udp-mode' }, [
+			['proxy', _('Proxy')],
+			['disable', _('No Proxy')]
+		].map(function(pair) {
+			return E('option', { 'value': pair[0], 'selected': (cfg.proxy.udp_proxy_mode || 'proxy') === pair[0] ? 'selected' : null }, pair[1]);
+		}));
+
+		presetSel.addEventListener('change', function() {
+			var p = PRESETS[presetSel.value];
+			if (!p) return;
+			chnListSel.value = p.chn_list;
+			gfwCb.checked = p.use_gfw_list;
+			tcpModeSel.value = p.tcp_proxy_mode;
+			udpModeSel.value = p.udp_proxy_mode;
+		});
+		function syncPresetFromFields() {
+			presetSel.value = detectPreset({
+				chn_list: chnListSel.value,
+				use_gfw_list: gfwCb.checked,
+				tcp_proxy_mode: tcpModeSel.value,
+				udp_proxy_mode: udpModeSel.value
+			});
+		}
+		chnListSel.addEventListener('change', syncPresetFromFields);
+		gfwCb.addEventListener('change', syncPresetFromFields);
+		tcpModeSel.addEventListener('change', syncPresetFromFields);
+		udpModeSel.addEventListener('change', syncPresetFromFields);
+
 		var dnsShuntSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-dns-shunt' }, [
 			E('option', { 'value': 'chinadns-ng', 'selected': (cfg.dns.shunt || 'chinadns-ng') === 'chinadns-ng' ? 'selected' : null }, _('ChinaDNS-NG (Recommended)')),
 			E('option', { 'value': 'dnsmasq', 'selected': cfg.dns.shunt === 'dnsmasq' ? 'selected' : null }, 'Dnsmasq')
@@ -103,27 +176,6 @@ return view.extend({
 		var logChinadnsCb = E('input', { 'type': 'checkbox', 'id': 'pw-log-chinadns', 'checked': cfg.logging.log_chinadns_ng ? 'checked' : null });
 		var enableCb = E('input', { 'type': 'checkbox', 'id': 'pw-enabled', 'checked': cfg.enabled ? 'checked' : null });
 
-		var chnListSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-chn-list' }, [
-			['direct', _('Direct Connection')],
-			['proxy', _('Proxy')],
-			['0', _('Disable')]
-		].map(function(pair) {
-			return E('option', { 'value': pair[0], 'selected': (cfg.proxy.chn_list || 'direct') === pair[0] ? 'selected' : null }, pair[1]);
-		}));
-		var gfwCb = E('input', { 'type': 'checkbox', 'id': 'pw-use-gfw', 'checked': cfg.proxy.use_gfw_list !== false ? 'checked' : null });
-		var tcpModeSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-tcp-mode' }, [
-			['proxy', _('Proxy')],
-			['disable', _('No Proxy')]
-		].map(function(pair) {
-			return E('option', { 'value': pair[0], 'selected': (cfg.proxy.tcp_proxy_mode || 'proxy') === pair[0] ? 'selected' : null }, pair[1]);
-		}));
-		var udpModeSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-udp-mode' }, [
-			['proxy', _('Proxy')],
-			['disable', _('No Proxy')]
-		].map(function(pair) {
-			return E('option', { 'value': pair[0], 'selected': (cfg.proxy.udp_proxy_mode || 'proxy') === pair[0] ? 'selected' : null }, pair[1]);
-		}));
-
 		function doAction(endpoint, label) {
 			ui.showModal(label, [ E('p', { 'class': 'spinning' }, _('Executing...')) ]);
 			return api.post(endpoint, {}).then(function(res) {
@@ -133,6 +185,9 @@ return view.extend({
 				} else {
 					window.location.reload();
 				}
+			}).catch(function(err) {
+				ui.hideModal();
+				ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
 			});
 		}
 
@@ -150,16 +205,19 @@ return view.extend({
 			cfg.dns.remote_fakedns = fakeCb.checked;
 			cfg.dns.filter_proxy_ipv6 = filterIpv6Cb.checked;
 			cfg.logging.log_chinadns_ng = logChinadnsCb.checked;
+			cfg.proxy.preset = presetSel.value;
 			cfg.proxy.chn_list = chnListSel.value;
 			cfg.proxy.use_gfw_list = gfwCb.checked;
 			cfg.proxy.tcp_proxy_mode = tcpModeSel.value;
 			cfg.proxy.udp_proxy_mode = udpModeSel.value;
 			return api.put('/api/v1/config', cfg).then(function(res) {
 				if (res && res.error) {
-					ui.addNotification(null, E('p', {}, res.error), 'danger');
+					ui.addNotification(null, E('p', {}, api.translateMsg(res.error)), 'danger');
 				} else {
 					ui.addNotification(null, E('p', {}, _('Configuration saved.')), 'info');
 				}
+			}).catch(function(err) {
+				ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
 			});
 		}
 
@@ -174,8 +232,10 @@ return view.extend({
 						ui.addNotification(null, E('p', {}, _('Imported %d nodes and %d shunt rules from /etc/config/passwall.').format(res.nodes || 0, res.shunt_rules || 0)), 'info');
 						window.location.reload();
 					} else {
-						ui.addNotification(null, E('p', {}, (res && res.error) || _('Import failed')), 'danger');
+						ui.addNotification(null, E('p', {}, (res && api.translateMsg(res.error)) || _('Import failed')), 'danger');
 					}
+				}).catch(function(err) {
+					ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
 				});
 			} }, _('Import from PassWall UCI'))
 		]);
@@ -184,6 +244,13 @@ return view.extend({
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '25%' }, _('Auto-start on Boot')), E('td', { 'class': 'td left' }, enableCb) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Active Proxy Node')), E('td', { 'class': 'td left' }, nodeSel) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('TCP Proxy Way')), E('td', { 'class': 'td left' }, waySel) ]),
+			E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td left' }, _('Proxy Mode Preset')),
+				E('td', { 'class': 'td left' }, [
+					presetSel,
+					E('div', { 'style': 'font-size:12px;opacity:.75;margin-top:4px;' }, _('Bypass China Mainland = China List Direct + GFW List On + TCP/UDP Default Proxy.'))
+				])
+			]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('China List')), E('td', { 'class': 'td left' }, chnListSel) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Use GFW List')), E('td', { 'class': 'td left' }, gfwCb) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('TCP Default Proxy Mode')), E('td', { 'class': 'td left' }, tcpModeSel) ]),

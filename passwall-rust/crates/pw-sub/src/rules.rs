@@ -1,5 +1,5 @@
 use crate::SubError;
-use crate::component::curl_download;
+use crate::component::curl_download_with_timeout;
 use pw_model::{AppConfig, RulesConfig};
 use std::fs;
 use std::path::Path;
@@ -92,11 +92,18 @@ pub fn update_rule(target: &str, rules: &RulesConfig, gh_proxy: &str) -> Result<
 
     let mut last_err = None;
     let tmp = dest.with_extension("download.tmp");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(16);
     for url in &urls {
         if url.trim().is_empty() {
             continue;
         }
-        match curl_download(url, &tmp, gh_proxy) {
+        let remaining = deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .as_secs() as u32;
+        if remaining < 3 {
+            break;
+        }
+        match curl_download_with_timeout(url, &tmp, gh_proxy, remaining.min(14)) {
             Ok(()) => {
                 fs::rename(&tmp, &dest)?;
                 return Ok(dest.display().to_string());

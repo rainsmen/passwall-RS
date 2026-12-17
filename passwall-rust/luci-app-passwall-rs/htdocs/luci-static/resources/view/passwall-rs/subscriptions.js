@@ -1,15 +1,15 @@
 'use strict';
 'require view';
 'require ui';
-'require view.passwall-rs.api as api';
+'require view.passwall-rs.client as api';
 
 return view.extend({
 	load: function() {
 		return api.get('/api/v1/subscriptions');
 	},
 
-	render: function(subs) {
-		subs = Array.isArray(subs) ? subs : [];
+	render: function(rawSubs) {
+		var subs = api.asList(rawSubs);
 
 		var rows = [
 			E('tr', { 'class': 'tr table-titles' }, [
@@ -29,11 +29,16 @@ return view.extend({
 						api.post('/api/v1/subscriptions/sync', { id: s.id }).then(function(r) {
 							ui.hideModal();
 							ui.addNotification(null, E('p', {}, _('Synced %d nodes.').format((r && r.synced_nodes) || 0)), 'info');
+						}).catch(function(err) {
+							ui.hideModal();
+							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
 						});
 					} }, _('Sync')),
 					E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() {
 						subs.splice(idx, 1);
-						api.put('/api/v1/subscriptions', subs).then(function() { window.location.reload(); });
+						api.put('/api/v1/subscriptions', subs).then(function() { window.location.reload(); }).catch(function(err) {
+							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+						});
 					} }, _('Delete'))
 				])
 			]));
@@ -50,7 +55,10 @@ return view.extend({
 					' ',
 					E('button', { 'class': 'btn cbi-button-apply', 'click': function() {
 						subs.push({ id: 'sub_' + Date.now(), remark: remarkIn.value || 'sub', url: urlIn.value });
-						api.put('/api/v1/subscriptions', subs).then(function() { ui.hideModal(); window.location.reload(); });
+						api.put('/api/v1/subscriptions', subs).then(function() { ui.hideModal(); window.location.reload(); }).catch(function(err) {
+							ui.hideModal();
+							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+						});
 					} }, _('Save'))
 				])
 			]);
@@ -61,6 +69,9 @@ return view.extend({
 			api.post('/api/v1/subscriptions/sync', {}).then(function(r) {
 				ui.hideModal();
 				ui.addNotification(null, E('p', {}, _('Synced %d nodes.').format((r && r.synced_nodes) || 0)), 'info');
+			}).catch(function(err) {
+				ui.hideModal();
+				ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
 			});
 		} }, _('Sync All'));
 

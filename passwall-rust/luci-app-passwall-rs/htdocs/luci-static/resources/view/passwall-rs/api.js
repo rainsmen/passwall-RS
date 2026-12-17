@@ -16,7 +16,20 @@ var BACKEND_MESSAGES = [
 	'Redirect mode with Tachyon requires ipt2socks, or switch tcp_proxy_way to tproxy.'
 ];
 
+var GH_PROXY_PRESETS = [
+	['', 'Direct (No mirror)'],
+	['https://gh-proxy.org', 'https://gh-proxy.org'],
+	['https://ghfast.top', 'https://ghfast.top'],
+	['https://cdn.gh-proxy.org', 'https://cdn.gh-proxy.org'],
+	['custom', 'Custom URL']
+];
+
 return baseclass.extend({
+	asList: function(res) {
+		if (Array.isArray(res)) return res;
+		if (res && Array.isArray(res.items)) return res.items;
+		return [];
+	},
 	call: function(method, path, body) {
 		var payload = (body === undefined || body === null) ? '' :
 			(typeof body === 'string' ? body : JSON.stringify(body));
@@ -41,6 +54,46 @@ return baseclass.extend({
 			}
 			return p;
 		}).join(' | ');
+	},
+	errText: function(err) {
+		if (!err) return _('Request failed');
+		var s = (typeof err === 'string') ? err : (err.message || err.error || String(err));
+		if (/timeout|timed out/i.test(s))
+			return _('Request timed out. If proxy is off, please select a GitHub mirror first.');
+		return this.translateMsg(s);
+	},
+	buildGhProxyControl: function(currentUrl) {
+		var val = (currentUrl || '').trim();
+		var known = GH_PROXY_PRESETS.filter(function(p) { return p[0] !== 'custom'; }).map(function(p) { return p[0]; });
+		var initPreset = known.indexOf(val) >= 0 ? val : 'custom';
+
+		var sel = E('select', { 'class': 'cbi-input-select', 'style': 'margin-right:6px;' },
+			GH_PROXY_PRESETS.map(function(p) {
+				var label = (p[0] === '' || p[0] === 'custom') ? _(p[1]) : p[1];
+				return E('option', { 'value': p[0], 'selected': initPreset === p[0] ? 'selected' : null }, label);
+			})
+		);
+		var customIn = E('input', {
+			'class': 'cbi-input-text',
+			'value': val,
+			'placeholder': 'https://gh-proxy.org',
+			'style': initPreset === 'custom' ? 'min-width:240px;' : 'display:none;min-width:240px;'
+		});
+		sel.addEventListener('change', function() {
+			if (sel.value === 'custom') {
+				customIn.style.display = '';
+				customIn.focus();
+			} else {
+				customIn.style.display = 'none';
+				customIn.value = sel.value;
+			}
+		});
+		return {
+			el: E('div', { 'style': 'display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;' }, [ sel, customIn ]),
+			getValue: function() {
+				return (sel.value === 'custom' ? customIn.value : sel.value).trim();
+			}
+		};
 	},
 	fmtMem: function(kb) {
 		if (!kb) return '0 MB';
