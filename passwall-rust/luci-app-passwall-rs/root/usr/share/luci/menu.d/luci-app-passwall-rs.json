@@ -34,16 +34,24 @@
 		}
 	},
 	"admin/services/passwall-rs/rules": {
-		"title": "Rules",
+		"title": "Rule Manage",
 		"order": 4,
 		"action": {
 			"type": "view",
 			"path": "passwall-rs/rules"
 		}
 	},
+	"admin/services/passwall-rs/rule_list": {
+		"title": "Rule List",
+		"order": 5,
+		"action": {
+			"type": "view",
+			"path": "passwall-rs/rule_list"
+		}
+	},
 	"admin/services/passwall-rs/acl": {
 		"title": "Access Control",
-		"order": 5,
+		"order": 6,
 		"action": {
 			"type": "view",
 			"path": "passwall-rs/acl"
@@ -51,7 +59,7 @@
 	},
 	"admin/services/passwall-rs/components": {
 		"title": "Components",
-		"order": 6,
+		"order": 7,
 		"action": {
 			"type": "view",
 			"path": "passwall-rs/components"
@@ -59,7 +67,7 @@
 	},
 	"admin/services/passwall-rs/logs": {
 		"title": "Logs",
-		"order": 7,
+		"order": 8,
 		"action": {
 			"type": "view",
 			"path": "passwall-rs/logs"

@@ -185,10 +185,14 @@ async fn run_daemon(config_dir: PathBuf, socket_path: PathBuf) {
     let _ = store.ensure_dir();
     let sup = Arc::new(Mutex::new(Supervisor::new(store)));
 
-    // Auto-start pipeline if config.enabled == true
+    // Auto-start pipeline if config.enabled == true, and pre-warm component version cache in background
     {
         let mut guard = sup.lock().await;
         if let Ok(cfg) = guard.store.load_config() {
+            let apps_warm = cfg.apps.clone();
+            tokio::task::spawn_blocking(move || {
+                let _ = list_components(&apps_warm);
+            });
             if cfg.enabled {
                 if let Err(e) = guard.start() {
                     guard.append_log(&format!("Auto-start skipped: {e}"));

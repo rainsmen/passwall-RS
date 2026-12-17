@@ -308,6 +308,68 @@ pub fn check_component_update(
                 })
                 .ok_or_else(|| SubError::Invalid(format!("no sing-box asset for {arch}")))?
         }
+        "chinadns-ng" => {
+            let spec = match arch.as_str() {
+                "aarch64" | "rockchip" | "armv8" => "aarch64-linux-musl@generic+v8a",
+                "x86_64" => "x86_64-linux-musl@x86_64@",
+                "x86" => "i386-linux-musl@i686",
+                "armv7" => "arm-linux-musleabihf@generic+v7a",
+                "armv6" => "arm-linux-musleabi@generic+v6+",
+                "mips" => "mips-linux-musl@mips32@",
+                "mipsel" => "mipsel-linux-musl@mips32@",
+                "riscv64" => "riscv64-linux-musl@baseline_rv64",
+                _ => "aarch64-linux-musl@generic+v8a",
+            };
+            assets
+                .iter()
+                .find(|a| {
+                    a.get("name")
+                        .and_then(|n| n.as_str())
+                        .is_some_and(|n| n.starts_with("chinadns-ng+wolfssl@") && n.contains(spec))
+                })
+                .or_else(|| {
+                    assets.iter().find(|a| {
+                        a.get("name")
+                            .and_then(|n| n.as_str())
+                            .is_some_and(|n| n.starts_with("chinadns-ng@") && n.contains(spec))
+                    })
+                })
+                .ok_or_else(|| SubError::Invalid(format!("no chinadns-ng asset for {arch}")))?
+        }
+        "xray" => {
+            let needle = match arch.as_str() {
+                "aarch64" | "rockchip" | "armv8" => "Xray-linux-arm64-v8a.zip",
+                "x86_64" => "Xray-linux-64.zip",
+                "x86" => "Xray-linux-32.zip",
+                "armv7" => "Xray-linux-arm32-v7a.zip",
+                "armv6" => "Xray-linux-arm32-v6.zip",
+                "mips" => "Xray-linux-mips32.zip",
+                "mipsel" => "Xray-linux-mips32le.zip",
+                "riscv64" => "Xray-linux-riscv64.zip",
+                _ => "Xray-linux-arm64-v8a.zip",
+            };
+            assets
+                .iter()
+                .find(|a| a.get("name").and_then(|n| n.as_str()) == Some(needle))
+                .ok_or_else(|| SubError::Invalid(format!("no xray asset for {arch}")))?
+        }
+        "geoview" => {
+            let needle = match arch.as_str() {
+                "aarch64" | "rockchip" | "armv8" => "geoview-linux-arm64",
+                "x86_64" => "geoview-linux-amd64",
+                "x86" => "geoview-linux-i386",
+                "armv7" => "geoview-linux-armv7",
+                "armv6" => "geoview-linux-armv6",
+                "mips" => "geoview-linux-mips",
+                "mipsel" => "geoview-linux-mipsle",
+                "riscv64" => "geoview-linux-riscv64",
+                _ => "geoview-linux-arm64",
+            };
+            assets
+                .iter()
+                .find(|a| a.get("name").and_then(|n| n.as_str()) == Some(needle))
+                .ok_or_else(|| SubError::Invalid(format!("no geoview asset for {arch}")))?
+        }
         _ => {
             let needle = match arch.as_str() {
                 "aarch64" | "rockchip" | "armv8" => "arm64",

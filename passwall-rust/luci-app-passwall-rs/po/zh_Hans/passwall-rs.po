@@ -15,6 +15,12 @@ msgstr "节点订阅"
 msgid "Rules"
 msgstr "分流与规则"
 
+msgid "Rule Manage"
+msgstr "规则管理"
+
+msgid "Rule List"
+msgstr "规则列表"
+
 msgid "Components"
 msgstr "组件管理"
 
