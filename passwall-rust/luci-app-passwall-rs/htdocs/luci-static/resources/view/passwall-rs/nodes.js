@@ -358,7 +358,7 @@ return view.extend({
 						try {
 							draft = JSON.parse(jsonTa.value);
 						} catch (e) {
-							ui.addNotification(null, E('p', {}, _('Invalid JSON: ') + e.message), 'danger');
+							api.notify(ui, _('Invalid JSON: ') + e.message, 'danger');
 							return;
 						}
 						jsonTa.style.display = 'none';
@@ -382,7 +382,7 @@ return view.extend({
 							try {
 								payload = JSON.parse(jsonTa.value);
 							} catch (e) {
-								ui.addNotification(null, E('p', {}, _('Invalid JSON: ') + e.message), 'danger');
+								api.notify(ui, _('Invalid JSON: ') + e.message, 'danger');
 								return;
 							}
 						} else {
@@ -393,11 +393,11 @@ return view.extend({
 							: api.put('/api/v1/nodes/' + encodeURIComponent(origNode.id), payload);
 						req.then(function(r) {
 							ui.hideModal();
-							if (r && r.error) ui.addNotification(null, E('p', {}, api.translateMsg(r.error)), 'danger');
+							if (r && r.error) api.notify(ui, api.translateMsg(r.error), 'danger');
 							else window.location.reload();
 						}).catch(function(err) {
 							ui.hideModal();
-							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+							api.notify(ui, api.errText(err), 'danger');
 						});
 					} }, _('Save'))
 				])
@@ -459,15 +459,15 @@ return view.extend({
 					E('button', { 'class': 'btn cbi-button cbi-button-apply', 'style': 'margin-right:4px;', 'click': function() {
 						cfg.node = n.id;
 						api.put('/api/v1/config', cfg).then(function() { return api.post('/api/v1/service/reload', {}); }).then(function(r) {
-							if (r && r.error) ui.addNotification(null, E('p', {}, api.translateMsg(r.error)), 'danger');
+							if (r && r.error) api.notify(ui, api.translateMsg(r.error), 'danger');
 							else window.location.reload();
 						}).catch(function(err) {
-							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+							api.notify(ui, api.errText(err), 'danger');
 						});
 					} }, _('Use')),
 					E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() {
 						api.del('/api/v1/nodes/' + encodeURIComponent(n.id)).then(function() { window.location.reload(); }).catch(function(err) {
-							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+							api.notify(ui, api.errText(err), 'danger');
 						});
 					} }, _('Delete'))
 				])
@@ -489,10 +489,10 @@ return view.extend({
 						api.post('/api/v1/nodes/import-uri', { links: ta.value, group: '' }).then(function(r) {
 							ui.hideModal();
 							if (r && r.ok) window.location.reload();
-							else ui.addNotification(null, E('p', {}, (r && api.translateMsg(r.error)) || _('Import failed')), 'danger');
+							else api.notify(ui, (r && api.translateMsg(r.error)) || _('Import failed'), 'danger');
 						}).catch(function(err) {
 							ui.hideModal();
-							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+							api.notify(ui, api.errText(err), 'danger');
 						});
 					} }, _('Import'))
 				])
@@ -510,7 +510,7 @@ return view.extend({
 					}
 				});
 			}).catch(function(err) {
-				ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+				api.notify(ui, api.errText(err), 'danger');
 			});
 		} }, _('TCP Ping All'));
 

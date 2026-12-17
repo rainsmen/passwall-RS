@@ -59,9 +59,9 @@ return view.extend({
 
 		var saveUrlBtn = E('button', { 'class': 'btn cbi-button cbi-button-apply', 'style': 'margin-top:.5rem;', 'click': function() {
 			saveRuleSettings().then(function() {
-				ui.addNotification(null, E('p', {}, _('Rule settings saved.')), 'info');
+				api.notify(ui, _('Rule settings saved.'), 'info');
 			}).catch(function(err) {
-				ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+				api.notify(ui, api.errText(err), 'danger');
 			});
 		} }, _('Save Rule Settings'));
 
@@ -74,15 +74,15 @@ return view.extend({
 					}).then(function(r) {
 						ui.hideModal();
 						if (r && r.ok) {
-							ui.addNotification(null, E('p', {}, _('Updated: ') + r.path), 'info');
+							api.notify(ui, _('Updated: ') + r.path, 'info');
 						} else {
 							var msg = (r && api.translateMsg(r.error)) || _('Update failed');
 							if (!ghProxyCtl.getValue()) msg += ' — ' + _('Try selecting a GitHub mirror above when proxy is off.');
-							ui.addNotification(null, E('p', {}, msg), 'danger');
+							api.notify(ui, msg, 'danger');
 						}
 					}).catch(function(err) {
 						ui.hideModal();
-						ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+						api.notify(ui, api.errText(err), 'danger');
 					});
 				} }, _('Update ') + t);
 			})
@@ -119,7 +119,7 @@ return view.extend({
 							window.location.reload();
 						}).catch(function(err) {
 							ui.hideModal();
-							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+							api.notify(ui, api.errText(err), 'danger');
 						});
 					} }, _('Save'))
 				])
@@ -146,7 +146,7 @@ return view.extend({
 					E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() {
 						rules.splice(idx, 1);
 						api.put('/api/v1/shunt-rules', rules).then(function() { window.location.reload(); }).catch(function(err) {
-							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+							api.notify(ui, api.errText(err), 'danger');
 						});
 					} }, _('Delete'))
 				])

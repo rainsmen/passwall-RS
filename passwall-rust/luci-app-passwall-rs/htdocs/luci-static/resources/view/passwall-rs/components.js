@@ -58,10 +58,10 @@ return view.extend({
 							api.post('/api/v1/components/update', { component: c.name }).then(function(r) {
 								ui.hideModal();
 								if (r && r.ok) window.location.reload();
-								else ui.addNotification(null, E('p', {}, (r && api.translateMsg(r.error)) || _('Update failed')), 'danger');
+								else api.notify(ui, (r && api.translateMsg(r.error)) || _('Update failed'), 'danger');
 							}).catch(function(err) {
 								ui.hideModal();
-								ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+								api.notify(ui, api.errText(err), 'danger');
 							});
 						} }, _('Update')),
 						infoSpan
@@ -106,9 +106,9 @@ return view.extend({
 			cfg.apps.tachyon_prerelease = betaCb.checked;
 			cfg.apps.gh_proxy_url = ghProxyCtl.getValue();
 			api.put('/api/v1/config', cfg).then(function() {
-				ui.addNotification(null, E('p', {}, _('Component settings saved.')), 'info');
+				api.notify(ui, _('Component settings saved.'), 'info');
 			}).catch(function(err) {
-				ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+				api.notify(ui, api.errText(err), 'danger');
 			});
 		} }, _('Save Settings'));
 

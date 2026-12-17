@@ -73,10 +73,10 @@ return view.extend({
 		var actions = E('div', { 'style': 'display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem;' }, [
 			E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': function() {
 				api.put('/api/v1/rule-lists', collectRuleLists()).then(function(r) {
-					if (r && r.error) ui.addNotification(null, E('p', {}, api.translateMsg(r.error)), 'danger');
-					else ui.addNotification(null, E('p', {}, _('Manual rule lists saved.')), 'info');
+					if (r && r.error) api.notify(ui, api.translateMsg(r.error), 'danger');
+					else api.notify(ui, _('Manual rule lists saved.'), 'info');
 				}).catch(function(err) {
-					ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+					api.notify(ui, api.errText(err), 'danger');
 				});
 			} }, _('Save Rule Lists')),
 			E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': function() {
@@ -85,11 +85,11 @@ return view.extend({
 					return api.post('/api/v1/service/reload', {});
 				}).then(function(r) {
 					ui.hideModal();
-					if (r && r.error) ui.addNotification(null, E('p', {}, api.translateMsg(r.error)), 'danger');
-					else ui.addNotification(null, E('p', {}, _('Rule lists saved and reloaded.')), 'info');
+					if (r && r.error) api.notify(ui, api.translateMsg(r.error), 'danger');
+					else api.notify(ui, _('Rule lists saved and reloaded.'), 'info');
 				}).catch(function(err) {
 					ui.hideModal();
-					ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+					api.notify(ui, api.errText(err), 'danger');
 				});
 			} }, _('Save & Reload'))
 		]);

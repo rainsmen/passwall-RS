@@ -46,9 +46,9 @@ return view.extend({
 			]);
 			if (!reloadAfter) {
 				return p.then(function() {
-					ui.addNotification(null, E('p', {}, _('Access control settings saved.')), 'info');
+					api.notify(ui, _('Access control settings saved.'), 'info');
 				}).catch(function(err) {
-					ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+					api.notify(ui, api.errText(err), 'danger');
 				});
 			}
 			ui.showModal(_('Reloading...'), [ E('p', { 'class': 'spinning' }, _('Executing...')) ]);
@@ -56,11 +56,11 @@ return view.extend({
 				return api.post('/api/v1/service/reload', {});
 			}).then(function(r) {
 				ui.hideModal();
-				if (r && r.error) ui.addNotification(null, E('p', {}, api.translateMsg(r.error)), 'danger');
+				if (r && r.error) api.notify(ui, api.translateMsg(r.error), 'danger');
 				else window.location.reload();
 			}).catch(function(err) {
 				ui.hideModal();
-				ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+				api.notify(ui, api.errText(err), 'danger');
 			});
 		}
 
@@ -132,7 +132,7 @@ return view.extend({
 					E('button', { 'class': 'btn cbi-button-apply', 'click': function() {
 						var sources = splitLines(srcTa.value);
 						if (!sources.length) {
-							ui.addNotification(null, E('p', {}, _('Please specify at least one IP, CIDR, or MAC address.')), 'danger');
+							api.notify(ui, _('Please specify at least one IP, CIDR, or MAC address.'), 'danger');
 							return;
 						}
 						var item = {
@@ -150,7 +150,7 @@ return view.extend({
 							window.location.reload();
 						}).catch(function(err) {
 							ui.hideModal();
-							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+							api.notify(ui, api.errText(err), 'danger');
 						});
 					} }, _('Save'))
 				])
@@ -187,7 +187,7 @@ return view.extend({
 					E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() {
 						acls.splice(idx, 1);
 						api.put('/api/v1/acls', acls).then(function() { window.location.reload(); }).catch(function(err) {
-							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+							api.notify(ui, api.errText(err), 'danger');
 						});
 					} }, _('Delete'))
 				])

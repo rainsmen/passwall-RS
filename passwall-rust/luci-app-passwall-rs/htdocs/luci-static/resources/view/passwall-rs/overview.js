@@ -285,13 +285,13 @@ return view.extend({
 			return api.post(endpoint, {}).then(function(res) {
 				ui.hideModal();
 				if (res && res.error) {
-					ui.addNotification(null, E('p', {}, api.translateMsg(res.error)), 'danger');
+					api.notify(ui, api.translateMsg(res.error), 'danger');
 				} else {
 					window.location.reload();
 				}
 			}).catch(function(err) {
 				ui.hideModal();
-				ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+				api.notify(ui, api.errText(err), 'danger');
 			});
 		}
 
@@ -316,12 +316,12 @@ return view.extend({
 			cfg.proxy.udp_proxy_mode = udpModeSel.value;
 			return api.put('/api/v1/config', cfg).then(function(res) {
 				if (res && res.error) {
-					ui.addNotification(null, E('p', {}, api.translateMsg(res.error)), 'danger');
+					api.notify(ui, api.translateMsg(res.error), 'danger');
 				} else {
-					ui.addNotification(null, E('p', {}, _('Configuration saved.')), 'info');
+					api.notify(ui, _('Configuration saved.'), 'info');
 				}
 			}).catch(function(err) {
-				ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+				api.notify(ui, api.errText(err), 'danger');
 			});
 		}
 
@@ -333,13 +333,13 @@ return view.extend({
 			E('button', { 'class': 'btn cbi-button cbi-button-neutral', 'click': function() {
 				return api.post('/api/v1/import-uci', { path: '/etc/config/passwall' }).then(function(res) {
 					if (res && res.ok) {
-						ui.addNotification(null, E('p', {}, _('Imported %d nodes and %d shunt rules from /etc/config/passwall.').format(res.nodes || 0, res.shunt_rules || 0)), 'info');
+						api.notify(ui, _('Imported %d nodes and %d shunt rules from /etc/config/passwall.').format(res.nodes || 0, res.shunt_rules || 0), 'info');
 						window.location.reload();
 					} else {
-						ui.addNotification(null, E('p', {}, (res && api.translateMsg(res.error)) || _('Import failed')), 'danger');
+						api.notify(ui, (res && api.translateMsg(res.error)) || _('Import failed'), 'danger');
 					}
 				}).catch(function(err) {
-					ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+					api.notify(ui, api.errText(err), 'danger');
 				});
 			} }, _('Import from PassWall UCI'))
 		]);

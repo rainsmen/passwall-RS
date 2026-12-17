@@ -98,5 +98,21 @@ return baseclass.extend({
 	fmtMem: function(kb) {
 		if (!kb) return '0 MB';
 		return (kb / 1024).toFixed(2) + ' MB';
+	},
+	notify: function(ui, msg, type, autoCloseMs) {
+		var kind = type || 'info';
+		var el = ui.addNotification(null, E('p', {}, msg), kind);
+		if (!el) return null;
+		var closeEl = function() {
+			if (el && el.parentNode) el.parentNode.removeChild(el);
+		};
+		var btn = el.querySelector('button');
+		if (btn) {
+			btn.className = 'btn cbi-button cbi-button-apply';
+			btn.addEventListener('click', closeEl);
+		}
+		var delay = autoCloseMs !== undefined ? autoCloseMs : (kind === 'info' ? 4000 : 0);
+		if (delay > 0) window.setTimeout(closeEl, delay);
+		return el;
 	}
 });

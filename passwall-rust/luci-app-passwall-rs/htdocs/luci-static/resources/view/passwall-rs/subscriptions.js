@@ -28,16 +28,16 @@ return view.extend({
 						ui.showModal(_('Syncing...'), [ E('p', { 'class': 'spinning' }, _('Fetching subscription...')) ]);
 						api.post('/api/v1/subscriptions/sync', { id: s.id }).then(function(r) {
 							ui.hideModal();
-							ui.addNotification(null, E('p', {}, _('Synced %d nodes.').format((r && r.synced_nodes) || 0)), 'info');
+							api.notify(ui, _('Synced %d nodes.').format((r && r.synced_nodes) || 0), 'info');
 						}).catch(function(err) {
 							ui.hideModal();
-							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+							api.notify(ui, api.errText(err), 'danger');
 						});
 					} }, _('Sync')),
 					E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() {
 						subs.splice(idx, 1);
 						api.put('/api/v1/subscriptions', subs).then(function() { window.location.reload(); }).catch(function(err) {
-							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+							api.notify(ui, api.errText(err), 'danger');
 						});
 					} }, _('Delete'))
 				])
@@ -57,7 +57,7 @@ return view.extend({
 						subs.push({ id: 'sub_' + Date.now(), remark: remarkIn.value || 'sub', url: urlIn.value });
 						api.put('/api/v1/subscriptions', subs).then(function() { ui.hideModal(); window.location.reload(); }).catch(function(err) {
 							ui.hideModal();
-							ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+							api.notify(ui, api.errText(err), 'danger');
 						});
 					} }, _('Save'))
 				])
@@ -68,10 +68,10 @@ return view.extend({
 			ui.showModal(_('Syncing All...'), [ E('p', { 'class': 'spinning' }, _('Fetching subscriptions...')) ]);
 			api.post('/api/v1/subscriptions/sync', {}).then(function(r) {
 				ui.hideModal();
-				ui.addNotification(null, E('p', {}, _('Synced %d nodes.').format((r && r.synced_nodes) || 0)), 'info');
+				api.notify(ui, _('Synced %d nodes.').format((r && r.synced_nodes) || 0), 'info');
 			}).catch(function(err) {
 				ui.hideModal();
-				ui.addNotification(null, E('p', {}, api.errText(err)), 'danger');
+				api.notify(ui, api.errText(err), 'danger');
 			});
 		} }, _('Sync All'));
 
