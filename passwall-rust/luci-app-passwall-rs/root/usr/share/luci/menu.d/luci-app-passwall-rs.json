@@ -41,9 +41,17 @@
 			"path": "passwall-rs/rules"
 		}
 	},
+	"admin/services/passwall-rs/acl": {
+		"title": "Access Control",
+		"order": 5,
+		"action": {
+			"type": "view",
+			"path": "passwall-rs/acl"
+		}
+	},
 	"admin/services/passwall-rs/components": {
 		"title": "Components",
-		"order": 5,
+		"order": 6,
 		"action": {
 			"type": "view",
 			"path": "passwall-rs/components"
@@ -51,7 +59,7 @@
 	},
 	"admin/services/passwall-rs/logs": {
 		"title": "Logs",
-		"order": 6,
+		"order": 7,
 		"action": {
 			"type": "view",
 			"path": "passwall-rs/logs"

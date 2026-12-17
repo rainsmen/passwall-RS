@@ -1,7 +1,10 @@
 use pw_core::{CoreRunRequest, adapter_for};
 use pw_model::{CoreType, DnsMode, DnsShunt, Protocol, Store, StoreSnapshot, TcpProxyWay};
 use pw_net::conflict::{ConflictReport, detect_conflicts};
-use pw_net::dns::{detect_local_dns, find_rule_file, render_chinadns_config, render_dnsmasq_config};
+use pw_net::dns::{
+    detect_local_dns, find_rule_file, prepare_merged_domain_files, render_chinadns_config,
+    render_dnsmasq_config,
+};
 use pw_net::nft::{
     NftRenderInput, apply_nft, load_ip_list_file, render_nft_script, resolve_hosts_to_ips,
     teardown_nft,
@@ -385,6 +388,8 @@ impl Supervisor {
 
         // Spawn chinadns-ng + dedicated dnsmasq
         let rules_dir = PathBuf::from(&snap.config.rules.rules_dir);
+        let (merged_gfw, merged_chn) =
+            prepare_merged_domain_files(&snap.config, &rules_dir, &run_dir, &dnsmasq_conf_dir);
         let chinadns_bin = PathBuf::from(&snap.config.apps.chinadns_ng_file);
         let mut dns_upstream_port = dns_listen_port;
         if snap.config.dns.shunt == DnsShunt::ChinadnsNg && chinadns_bin.exists() {
@@ -395,6 +400,8 @@ impl Supervisor {
                 &local_dns,
                 dns_listen_port,
                 &rules_dir,
+                merged_gfw.as_deref(),
+                merged_chn.as_deref(),
             );
             let conf_path = run_dir.join("chinadns_ng.conf");
             fs::write(&conf_path, conf).map_err(|e| e.to_string())?;
@@ -495,6 +502,7 @@ impl Supervisor {
             direct_ipv4,
             proxy_ipv4,
             block_ipv4,
+            acls: snap.acls.clone(),
             use_fakedns,
         };
         let nft_script = render_nft_script(&nft_input);

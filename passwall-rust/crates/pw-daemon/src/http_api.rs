@@ -317,6 +317,48 @@ async fn dispatch(method: &str, path: &str, body: &[u8], sup: SharedSup) -> (u16
             let res = url_test_node(&snap, &node_id, &probe).await;
             (200, json!({ "ok": res.ok, "result": res }))
         }
+        ("POST", "/api/v1/test/sites") => {
+            let v: Value = serde_json::from_slice(body).unwrap_or_default();
+            let only = v.get("site").and_then(Value::as_str).map(str::to_string);
+            let res = tokio::task::spawn_blocking(move || probe_sites(only.as_deref())).await;
+            match res {
+                Ok(list) => (200, json!({ "ok": true, "results": list })),
+                Err(e) => (500, json!({ "ok": false, "error": e.to_string() })),
+            }
+        }
+        ("GET", "/api/v1/rule-lists") => {
+            let cfg = { sup.lock().await.store.load_config().unwrap_or_default() };
+            let rules_dir = std::path::PathBuf::from(&cfg.rules.rules_dir);
+            let mut map = serde_json::Map::new();
+            for key in ["direct_host", "direct_ip", "proxy_host", "proxy_ip", "block_host", "block_ip"] {
+                let text = read_rule_list_text(&rules_dir, key);
+                map.insert(key.into(), Value::String(text));
+            }
+            (200, Value::Object(map))
+        }
+        ("PUT", "/api/v1/rule-lists") => {
+            let v: Value = match serde_json::from_slice(body) {
+                Ok(v) => v,
+                Err(e) => return (400, json!({ "error": e.to_string() })),
+            };
+            let cfg = { sup.lock().await.store.load_config().unwrap_or_default() };
+            let rules_dir = std::path::PathBuf::from(&cfg.rules.rules_dir);
+            if let Err(e) = std::fs::create_dir_all(&rules_dir) {
+                return (500, json!({ "ok": false, "error": e.to_string() }));
+            }
+            for key in ["direct_host", "direct_ip", "proxy_host", "proxy_ip", "block_host", "block_ip"] {
+                if let Some(txt) = v.get(key).and_then(Value::as_str) {
+                    let normalized = txt.replace("\r\n", "\n");
+                    if let Err(e) = std::fs::write(rules_dir.join(key), normalized) {
+                        return (500, json!({ "ok": false, "error": e.to_string() }));
+                    }
+                }
+            }
+            (200, json!({ "ok": true }))
+        }
+        ("GET", "/api/v1/lan-clients") => {
+            (200, json!(list_lan_clients()))
+        }
         ("GET", "/api/v1/components") => {
             let cfg = { sup.lock().await.store.load_config().unwrap_or_default() };
             match tokio::task::spawn_blocking(move || list_components(&cfg.apps)).await {
@@ -422,6 +464,98 @@ fn detect_installed_cores(cfg: &GlobalConfig) -> InstalledCores {
         has_singbox: Path::new(&cfg.apps.sing_box_file).exists(),
         has_xray: Path::new(&cfg.apps.xray_file).exists(),
     }
+}
+
+fn read_rule_list_text(rules_dir: &Path, name: &str) -> String {
+    let primary = rules_dir.join(name);
+    if primary.exists() {
+        return std::fs::read_to_string(&primary).unwrap_or_default();
+    }
+    for fallback in [Path::new("/etc/passwall/rules"), Path::new("/usr/share/passwall/rules")] {
+        let p = fallback.join(name);
+        if p.exists() {
+            return std::fs::read_to_string(&p).unwrap_or_default();
+        }
+    }
+    String::new()
+}
+
+fn probe_sites(only: Option<&str>) -> Vec<Value> {
+    let sites = [
+        ("baidu", "Baidu", "https://www.baidu.com"),
+        ("google", "Google", "https://www.google.com/generate_204"),
+        ("github", "GitHub", "https://github.com"),
+        ("youtube", "YouTube", "https://www.youtube.com/generate_204"),
+    ];
+    let mut handles = Vec::new();
+    for (id, name, url) in sites {
+        if only.is_some_and(|o| o != id) {
+            continue;
+        }
+        handles.push(std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            let out = std::process::Command::new("curl")
+                .args([
+                    "-I",
+                    "-s",
+                    "-k",
+                    "-o",
+                    "/dev/null",
+                    "--connect-timeout",
+                    "3",
+                    "--max-time",
+                    "5",
+                    "-w",
+                    "%{http_code}",
+                    url,
+                ])
+                .output();
+            let rtt_ms = start.elapsed().as_millis() as u64;
+            match out {
+                Ok(o) if o.status.success() => {
+                    let code: u16 = String::from_utf8_lossy(&o.stdout).trim().parse().unwrap_or(0);
+                    let ok = (200..400).contains(&code);
+                    json!({ "id": id, "name": name, "ok": ok, "status_code": code, "rtt_ms": rtt_ms })
+                }
+                _ => json!({ "id": id, "name": name, "ok": false, "status_code": 0, "rtt_ms": rtt_ms }),
+            }
+        }));
+    }
+    handles.into_iter().filter_map(|h| h.join().ok()).collect()
+}
+
+fn list_lan_clients() -> Vec<Value> {
+    use std::collections::BTreeMap;
+    // ip -> (mac, hostname)
+    let mut map: BTreeMap<String, (String, String)> = BTreeMap::new();
+    if let Ok(text) = std::fs::read_to_string("/tmp/dhcp.leases") {
+        for line in text.lines() {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() >= 4 {
+                let mac = cols[1].to_ascii_lowercase();
+                let ip = cols[2].to_string();
+                let host = if cols[3] == "*" { String::new() } else { cols[3].to_string() };
+                map.insert(ip, (mac, host));
+            }
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string("/proc/net/arp") {
+        for line in text.lines().skip(1) {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() >= 4 {
+                let ip = cols[0].to_string();
+                let flags = cols[2];
+                let mac = cols[3].to_ascii_lowercase();
+                if flags == "0x0" || mac == "00:00:00:00:00:00" {
+                    continue;
+                }
+                map.entry(ip).or_insert((mac, String::new()));
+            }
+        }
+    }
+    map.into_iter()
+        .map(|(ip, (mac, hostname))| json!({ "ip": ip, "mac": mac, "hostname": hostname }))
+        .collect()
 }
 
 async fn write_json(stream: &mut UnixStream, code: u16, body: &Value) -> std::io::Result<()> {

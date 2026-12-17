@@ -53,12 +53,77 @@ return view.extend({
 			return p.name + ' (PID ' + p.pid + ', ' + api.fmtMem(p.rss_kb) + ')';
 		}).join(' | ') || _('None');
 
+		// Connectivity badges (Baidu / Google / GitHub / YouTube)
+		var siteDefs = [
+			{ id: 'baidu', label: _('Baidu') },
+			{ id: 'google', label: 'Google' },
+			{ id: 'github', label: 'GitHub' },
+			{ id: 'youtube', label: 'YouTube' }
+		];
+		var badgeMap = {};
+
+		function updateBadge(id, state, text) {
+			var b = badgeMap[id];
+			if (!b) return;
+			var color = '#888';
+			var bg = 'rgba(128,128,128,.12)';
+			if (state === 'ok') { color = '#28a745'; bg = 'rgba(40,167,69,.14)'; }
+			else if (state === 'fail') { color = '#dc3545'; bg = 'rgba(220,53,69,.14)'; }
+			else if (state === 'loading') { color = '#d9822b'; bg = 'rgba(217,130,43,.14)'; }
+			b.pill.style.borderColor = color;
+			b.pill.style.background = bg;
+			b.dot.style.background = color;
+			b.val.textContent = text;
+		}
+
+		function runSiteCheck(onlyId) {
+			siteDefs.forEach(function(s) {
+				if (!onlyId || onlyId === s.id) updateBadge(s.id, 'loading', _('Checking...'));
+			});
+			api.post('/api/v1/test/sites', onlyId ? { site: onlyId } : {}).then(function(r) {
+				var list = (r && r.results) || [];
+				list.forEach(function(item) {
+					if (item.ok) updateBadge(item.id, 'ok', item.rtt_ms + ' ms');
+					else updateBadge(item.id, 'fail', _('Unreachable'));
+				});
+			}).catch(function() {
+				siteDefs.forEach(function(s) {
+					if (!onlyId || onlyId === s.id) updateBadge(s.id, 'fail', _('Failed'));
+				});
+			});
+		}
+
+		var siteBadges = siteDefs.map(function(s) {
+			var dot = E('span', { 'style': 'display:inline-block;width:8px;height:8px;border-radius:50%;background:#888;margin-right:6px;' });
+			var val = E('span', { 'style': 'margin-left:6px;font-weight:600;' }, _('Click to test'));
+			var pill = E('a', {
+				'href': 'javascript:void(0)',
+				'title': _('Click to re-test'),
+				'style': 'display:inline-flex;align-items:center;padding:4px 10px;border-radius:14px;border:1px solid #888;background:rgba(128,128,128,.12);text-decoration:none;color:inherit;font-size:12px;',
+				'click': function() { runSiteCheck(s.id); }
+			}, [ dot, E('span', {}, s.label), val ]);
+			badgeMap[s.id] = { pill: pill, dot: dot, val: val };
+			return pill;
+		});
+
+		var checkAllSitesBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'style': 'padding:3px 10px;font-size:12px;',
+			'click': function() { runSiteCheck(null); }
+		}, _('Check Connectivity'));
+
+		var connBar = E('div', { 'style': 'display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;' }, siteBadges.concat([ checkAllSitesBtn ]));
+
 		var statusTable = E('table', { 'class': 'table' }, [
 			E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td left', 'width': '25%' }, _('Status')),
 				E('td', { 'class': 'td left' }, status.running
 					? E('span', { 'style': 'color:#28a745;font-weight:bold;' }, _('Running') + ' (' + (status.active_core || '') + ')')
 					: E('span', { 'style': 'color:#dc3545;font-weight:bold;' }, _('Stopped')))
+			]),
+			E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td left' }, _('Connectivity Check')),
+				E('td', { 'class': 'td left' }, connBar)
 			]),
 			E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td left' }, _('Daemon Version / Memory')),
@@ -118,13 +183,39 @@ return view.extend({
 			return E('option', { 'value': pair[0], 'selected': (cfg.proxy.udp_proxy_mode || 'proxy') === pair[0] ? 'selected' : null }, pair[1]);
 		}));
 
+		var showDetail = (curPreset === 'custom');
+		var detailRows = [
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('China List')), E('td', { 'class': 'td left' }, chnListSel) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Use GFW List')), E('td', { 'class': 'td left' }, gfwCb) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('TCP Default Proxy Mode')), E('td', { 'class': 'td left' }, tcpModeSel) ]),
+			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('UDP Default Proxy Mode')), E('td', { 'class': 'td left' }, udpModeSel) ])
+		];
+		function applyDetailVis() {
+			detailRows.forEach(function(tr) { tr.style.display = showDetail ? '' : 'none'; });
+		}
+		var toggleDetailLink = E('a', {
+			'href': 'javascript:void(0)',
+			'style': 'margin-left:10px;font-size:12px;',
+			'click': function() {
+				showDetail = !showDetail;
+				toggleDetailLink.textContent = showDetail ? _('Hide detail options') : _('Show detail options');
+				applyDetailVis();
+			}
+		}, showDetail ? _('Hide detail options') : _('Show detail options'));
+		applyDetailVis();
+
 		presetSel.addEventListener('change', function() {
 			var p = PRESETS[presetSel.value];
-			if (!p) return;
-			chnListSel.value = p.chn_list;
-			gfwCb.checked = p.use_gfw_list;
-			tcpModeSel.value = p.tcp_proxy_mode;
-			udpModeSel.value = p.udp_proxy_mode;
+			if (p) {
+				chnListSel.value = p.chn_list;
+				gfwCb.checked = p.use_gfw_list;
+				tcpModeSel.value = p.tcp_proxy_mode;
+				udpModeSel.value = p.udp_proxy_mode;
+			} else if (presetSel.value === 'custom') {
+				showDetail = true;
+				toggleDetailLink.textContent = _('Hide detail options');
+				applyDetailVis();
+			}
 		});
 		function syncPresetFromFields() {
 			presetSel.value = detectPreset({
@@ -240,7 +331,7 @@ return view.extend({
 			} }, _('Import from PassWall UCI'))
 		]);
 
-		var basicTable = E('table', { 'class': 'table' }, [
+		var basicRows = [
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '25%' }, _('Auto-start on Boot')), E('td', { 'class': 'td left' }, enableCb) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Active Proxy Node')), E('td', { 'class': 'td left' }, nodeSel) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('TCP Proxy Way')), E('td', { 'class': 'td left' }, waySel) ]),
@@ -248,14 +339,13 @@ return view.extend({
 				E('td', { 'class': 'td left' }, _('Proxy Mode Preset')),
 				E('td', { 'class': 'td left' }, [
 					presetSel,
-					E('div', { 'style': 'font-size:12px;opacity:.75;margin-top:4px;' }, _('Bypass China Mainland = China List Direct + GFW List On + TCP/UDP Default Proxy.'))
+					toggleDetailLink,
+					E('div', { 'style': 'font-size:12px;opacity:.75;margin-top:4px;' }, _('Preset automatically sets China List, GFW List, and TCP/UDP default modes (no conflict).'))
 				])
-			]),
-			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('China List')), E('td', { 'class': 'td left' }, chnListSel) ]),
-			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Use GFW List')), E('td', { 'class': 'td left' }, gfwCb) ]),
-			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('TCP Default Proxy Mode')), E('td', { 'class': 'td left' }, tcpModeSel) ]),
-			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('UDP Default Proxy Mode')), E('td', { 'class': 'td left' }, udpModeSel) ])
-		]);
+			])
+		].concat(detailRows);
+
+		var basicTable = E('table', { 'class': 'table' }, basicRows);
 
 		var dnsTable = E('table', { 'class': 'table' }, [
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '25%' }, _('DNS Shunt')), E('td', { 'class': 'td left' }, dnsShuntSel) ]),

@@ -450,4 +450,194 @@ msgstr "IP 列表（每行一条，支持 geoip:标签 / CIDR 网段）"
 msgid "Shunt rules define domain/IP groups (e.g. OpenAI, Netflix, Direct, AD) used by Shunt nodes for fine-grained routing. Basic Bypass China mode works automatically via Overview without adding shunt rules."
 msgstr "分流规则用于定义细分域名/IP 分组（如 OpenAI、Netflix、广告拦截等），供分流节点（_shunt）做精细路由；日常「绕过中国大陆」只需在概览页设置即可自动生效，无需额外在此添加。"
 
+msgid "Baidu"
+msgstr "百度"
+
+msgid "Connectivity Check"
+msgstr "连通性检测"
+
+msgid "Check Connectivity"
+msgstr "一键检测"
+
+msgid "Click to test"
+msgstr "点击检测"
+
+msgid "Click to re-test"
+msgstr "点击重新检测"
+
+msgid "Unreachable"
+msgstr "连接失败"
+
+msgid "Show detail options"
+msgstr "展开代理细项"
+
+msgid "Hide detail options"
+msgstr "收起代理细项"
+
+msgid "Preset automatically sets China List, GFW List, and TCP/UDP default modes (no conflict)."
+msgstr "选择预设会自动同步下方中国列表、GFW 列表与 TCP/UDP 默认模式（同一组参数，不会冲突）。"
+
+msgid "Add Node"
+msgstr "新增节点"
+
+msgid "Edit Node"
+msgstr "编辑节点"
+
+msgid "Core"
+msgstr "核心"
+
+msgid "Protocol"
+msgstr "协议"
+
+msgid "Port"
+msgstr "端口"
+
+msgid "Username"
+msgstr "用户名"
+
+msgid "Password"
+msgstr "密码"
+
+msgid "Cipher / Security"
+msgstr "加密方式"
+
+msgid "Enable TLS"
+msgstr "启用 TLS"
+
+msgid "Allow Insecure"
+msgstr "跳过证书验证（Insecure）"
+
+msgid "Transport"
+msgstr "传输协议"
+
+msgid "Transport Type"
+msgstr "传输类型"
+
+msgid "Port Hopping"
+msgstr "端口跳跃"
+
+msgid "Shunt Routing Rules"
+msgstr "分流路由映射"
+
+msgid "Default Outbound"
+msgstr "默认出口"
+
+msgid "-- Follow Default --"
+msgstr "-- 跟随默认 --"
+
+msgid "Blackhole (Drop)"
+msgstr "黑洞丢弃"
+
+msgid "Advanced JSON Mode"
+msgstr "高级 JSON 模式"
+
+msgid "Switch to Form View"
+msgstr "切回可视化表单"
+
+msgid "Invalid JSON: "
+msgstr "JSON 格式错误："
+
+msgid "URL Test All"
+msgstr "批量 URL 测速"
+
+msgid "Stop URL Test"
+msgstr "停止测速"
+
+msgid "Queued"
+msgstr "排队中"
+
+msgid "Manual Rule Lists"
+msgstr "规则列表（手动编辑）"
+
+msgid "One domain or IP/CIDR per line (lines starting with # are comments). Domain rules take effect in ChinaDNS-NG/Dnsmasq, IP rules take effect in nftables."
+msgstr "每行填一个域名或 IP/CIDR（以 # 开头的行为注释）。域名列表在 ChinaDNS-NG/Dnsmasq 层生效，IP 列表在 nftables 层生效。"
+
+msgid "Direct Domains"
+msgstr "直连域名"
+
+msgid "Direct IPs"
+msgstr "直连 IP"
+
+msgid "Proxy Domains"
+msgstr "代理域名"
+
+msgid "Proxy IPs"
+msgstr "代理 IP"
+
+msgid "Block Domains"
+msgstr "屏蔽域名"
+
+msgid "Block IPs"
+msgstr "屏蔽 IP"
+
+msgid "Save Rule Lists"
+msgstr "保存规则列表"
+
+msgid "Save & Reload"
+msgstr "保存并重载"
+
+msgid "Manual rule lists saved."
+msgstr "手动规则列表已保存。"
+
+msgid "Rule lists saved and reloaded."
+msgstr "规则列表已保存并重载生效。"
+
+msgid "Access Control"
+msgstr "访问控制"
+
+msgid "Enable Access Control"
+msgstr "启用访问控制"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Add ACL Rule"
+msgstr "新增设备规则"
+
+msgid "Edit ACL Rule"
+msgstr "编辑设备规则"
+
+msgid "Device IP / MAC"
+msgstr "设备 IP / MAC"
+
+msgid "Proxy Policy"
+msgstr "代理策略"
+
+msgid "No Proxy (Direct)"
+msgstr "不代理（直连）"
+
+msgid "Bypass China Mainland"
+msgstr "绕过中国大陆"
+
+msgid "Follow Global"
+msgstr "跟随全局设置"
+
+msgid "Online LAN Devices"
+msgstr "在线局域网设备"
+
+msgid "-- Pick Online LAN Device --"
+msgstr "-- 从在线设备快速选取 --"
+
+msgid "+ Add IP"
+msgstr "+ 添加 IP"
+
+msgid "+ Add MAC"
+msgstr "+ 添加 MAC"
+
+msgid "Device IP / CIDR / MAC (one per line)"
+msgstr "设备 IP / CIDR / MAC（每行一条）"
+
+msgid "e.g. Living Room TV / Work Laptop"
+msgstr "例如：客厅电视 / 工作电脑"
+
+msgid "Please specify at least one IP, CIDR, or MAC address."
+msgstr "请至少填写一个 IP、CIDR 网段或 MAC 地址。"
+
+msgid "Access control settings saved."
+msgstr "访问控制配置已保存。"
+
+msgid "Control proxy policies per LAN device by IP, CIDR, or MAC address (e.g. Global Proxy for a console/PC, No Proxy for a TV/NAS). Enforced directly in nftables with zero extra memory overhead."
+msgstr "按局域网设备的 IP、CIDR 或 MAC 地址单独控制代理策略（例如游戏机/电脑走全局代理、电视/NAS 不代理）。直接在 nftables 生效，零额外内存开销。"
+
+
 

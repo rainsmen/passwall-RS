@@ -17,12 +17,14 @@ pub enum NetError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pw_model::{GlobalConfig, TcpProxyWay};
+    use pw_model::{AclRule, GlobalConfig, TcpProxyWay};
 
     #[test]
     fn render_nft_atomic_script_has_required_sets_and_chains() {
+        let mut cfg = GlobalConfig::with_defaults();
+        cfg.acl_enable = true;
         let input = nft::NftRenderInput {
-            config: GlobalConfig::with_defaults(),
+            config: cfg,
             redir_port: 1042,
             dns_redirect_port: 11410,
             effective_tcp_way: TcpProxyWay::Tproxy,
@@ -35,6 +37,24 @@ mod tests {
             direct_ipv4: vec![],
             proxy_ipv4: vec![],
             block_ipv4: vec![],
+            acls: vec![
+                AclRule {
+                    id: "a1".into(),
+                    enabled: true,
+                    remarks: "NoProxyTV".into(),
+                    sources: vec!["192.168.1.50".into()],
+                    mode: "disable".into(),
+                    ..Default::default()
+                },
+                AclRule {
+                    id: "a2".into(),
+                    enabled: true,
+                    remarks: "GlobalMac".into(),
+                    sources: vec!["AA:BB:CC:DD:EE:FF".into()],
+                    mode: "global".into(),
+                    ..Default::default()
+                },
+            ],
             use_fakedns: true,
         };
         let script = nft::render_nft_script(&input);
@@ -45,5 +65,27 @@ mod tests {
         assert!(script.contains("tproxy ip to :1042"));
         assert!(script.contains("redirect to :11410"));
         assert!(script.contains("198.18.0.0/16"));
+        assert!(script.contains("ip saddr 192.168.1.50 return"));
+        assert!(script.contains("ether saddr aa:bb:cc:dd:ee:ff ip protocol tcp"));
+    }
+
+    #[test]
+    fn manual_domain_lists_merge_into_chinadns_and_dnsmasq() {
+        let base = std::env::temp_dir().join(format!("pw_net_test_{}", std::process::id()));
+        let rules_dir = base.join("rules");
+        let run_dir = base.join("run");
+        let dm_dir = base.join("dnsmasq.d");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&rules_dir).unwrap();
+        std::fs::write(rules_dir.join("direct_host"), "my-direct.example.com\n# comment\n").unwrap();
+        std::fs::write(rules_dir.join("proxy_host"), "my-proxy.example.org\n").unwrap();
+        std::fs::write(rules_dir.join("block_host"), "ads.example.net\n").unwrap();
+
+        let cfg = GlobalConfig::with_defaults();
+        let (gfw, chn) = dns::prepare_merged_domain_files(&cfg, &rules_dir, &run_dir, &dm_dir);
+        assert!(gfw.as_ref().is_some_and(|p| std::fs::read_to_string(p).unwrap().contains("my-proxy.example.org")));
+        assert!(chn.as_ref().is_some_and(|p| std::fs::read_to_string(p).unwrap().contains("my-direct.example.com")));
+        assert!(std::fs::read_to_string(dm_dir.join("block_host.conf")).unwrap().contains("address=/ads.example.net/"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -1,5 +1,5 @@
 use crate::NetError;
-use pw_model::{GlobalConfig, TcpProxyWay};
+use pw_model::{AclRule, GlobalConfig, TcpProxyWay};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
@@ -29,7 +29,163 @@ pub struct NftRenderInput {
     pub direct_ipv4: Vec<String>,
     pub proxy_ipv4: Vec<String>,
     pub block_ipv4: Vec<String>,
+    pub acls: Vec<AclRule>,
     pub use_fakedns: bool,
+}
+
+fn acl_source_match_expr(src: &str) -> Option<String> {
+    let s = src.trim();
+    if s.is_empty() {
+        return None;
+    }
+    // MAC address: aa:bb:cc:dd:ee:ff
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() == 6 && parts.iter().all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit())) {
+        return Some(format!("ether saddr {}", s.to_ascii_lowercase()));
+    }
+    // IPv4 / IPv4 CIDR / IPv4 range
+    let base = s.split('/').next().unwrap_or(s).split('-').next().unwrap_or(s);
+    if base.parse::<std::net::Ipv4Addr>().is_ok() {
+        return Some(format!("ip saddr {s}"));
+    }
+    if base.parse::<std::net::Ipv6Addr>().is_ok() {
+        return Some(format!("ip6 saddr {s}"));
+    }
+    None
+}
+
+fn write_acl_redirect_rules(
+    s: &mut String,
+    acls: &[AclRule],
+    tcp_ports: &Option<String>,
+    redir_port: u16,
+    use_fakedns: bool,
+) {
+    for acl in acls.iter().filter(|a| a.enabled) {
+        let mode = acl.mode.as_str();
+        if mode.is_empty() || mode == "default" {
+            continue;
+        }
+        let ports_override = acl.tcp_redir_ports.as_deref().and_then(format_ports_expr);
+        let eff_ports = ports_override.as_ref().or(tcp_ports.as_ref());
+        for src in &acl.sources {
+            let Some(m) = acl_source_match_expr(src) else { continue };
+            match mode {
+                "disable" | "direct" => {
+                    let _ = writeln!(s, "    {m} return");
+                }
+                "global" => {
+                    if let Some(p) = eff_ports {
+                        if use_fakedns {
+                            let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 meta l4proto tcp redirect to :{redir_port}");
+                        }
+                        let _ = writeln!(s, "    {m} meta l4proto tcp tcp dport {p} redirect to :{redir_port}");
+                    }
+                    let _ = writeln!(s, "    {m} return");
+                }
+                "gfwlist" => {
+                    if let Some(p) = eff_ports {
+                        let _ = writeln!(s, "    {m} ip daddr @psw_proxy tcp dport {p} redirect to :{redir_port}");
+                        let _ = writeln!(s, "    {m} ip daddr @psw_gfw tcp dport {p} redirect to :{redir_port}");
+                    }
+                    let _ = writeln!(s, "    {m} return");
+                }
+                "chn_whitelist" => {
+                    if let Some(p) = eff_ports {
+                        let _ = writeln!(s, "    {m} ip daddr @psw_proxy tcp dport {p} redirect to :{redir_port}");
+                        let _ = writeln!(s, "    {m} ip daddr @psw_gfw tcp dport {p} redirect to :{redir_port}");
+                        let _ = writeln!(s, "    {m} ip daddr @psw_chn return");
+                        let _ = writeln!(s, "    {m} ip daddr @psw_chn_dyn return");
+                        let _ = writeln!(s, "    {m} meta l4proto tcp tcp dport {p} redirect to :{redir_port}");
+                    }
+                    let _ = writeln!(s, "    {m} return");
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn write_acl_tproxy_rules(
+    s: &mut String,
+    acls: &[AclRule],
+    effective_tcp_way: TcpProxyWay,
+    tcp_ports: &Option<String>,
+    udp_ports: &Option<String>,
+    redir_port: u16,
+    use_fakedns: bool,
+) {
+    let do_tcp = effective_tcp_way == TcpProxyWay::Tproxy;
+    for acl in acls.iter().filter(|a| a.enabled) {
+        let mode = acl.mode.as_str();
+        if mode.is_empty() || mode == "default" {
+            continue;
+        }
+        let tcp_p = acl.tcp_redir_ports.as_deref().and_then(format_ports_expr).or_else(|| tcp_ports.clone());
+        let udp_p = acl.udp_redir_ports.as_deref().and_then(format_ports_expr).or_else(|| udp_ports.clone());
+        for src in &acl.sources {
+            let Some(m) = acl_source_match_expr(src) else { continue };
+            match mode {
+                "disable" | "direct" => {
+                    let _ = writeln!(s, "    {m} return");
+                }
+                "global" => {
+                    if use_fakedns {
+                        if do_tcp {
+                            let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol tcp meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        }
+                        let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol udp meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                    }
+                    if do_tcp {
+                        if let Some(ref p) = tcp_p {
+                            let _ = writeln!(s, "    {m} ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        }
+                    }
+                    if let Some(ref p) = udp_p {
+                        let _ = writeln!(s, "    {m} ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                    }
+                    let _ = writeln!(s, "    {m} return");
+                }
+                "gfwlist" => {
+                    if do_tcp {
+                        if let Some(ref p) = tcp_p {
+                            let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        }
+                    }
+                    if let Some(ref p) = udp_p {
+                        let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                    }
+                    let _ = writeln!(s, "    {m} return");
+                }
+                "chn_whitelist" => {
+                    if do_tcp {
+                        if let Some(ref p) = tcp_p {
+                            let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        }
+                    }
+                    if let Some(ref p) = udp_p {
+                        let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                    }
+                    let _ = writeln!(s, "    {m} ip daddr @psw_chn return");
+                    let _ = writeln!(s, "    {m} ip daddr @psw_chn_dyn return");
+                    if do_tcp {
+                        if let Some(ref p) = tcp_p {
+                            let _ = writeln!(s, "    {m} ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        }
+                    }
+                    if let Some(ref p) = udp_p {
+                        let _ = writeln!(s, "    {m} ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                    }
+                    let _ = writeln!(s, "    {m} return");
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// Render a complete self-contained nftables script for atomic loading via `nft -f`.
@@ -101,12 +257,24 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
     // 1. NAT prerouting & output (DNS redirect + optional TCP redirect mode)
     let _ = writeln!(s, "  chain prerouting_nat {{");
     let _ = writeln!(s, "    type nat hook prerouting priority dstnat; policy accept;");
+    if input.config.acl_enable {
+        for acl in input.acls.iter().filter(|a| a.enabled && matches!(a.mode.as_str(), "disable" | "direct")) {
+            for src in &acl.sources {
+                if let Some(m) = acl_source_match_expr(src) {
+                    let _ = writeln!(s, "    {m} return");
+                }
+            }
+        }
+    }
     if input.config.dns.dns_redirect && input.dns_redirect_port > 0 {
         let _ = writeln!(s, "    udp dport 53 redirect to :{}", input.dns_redirect_port);
         let _ = writeln!(s, "    tcp dport 53 redirect to :{}", input.dns_redirect_port);
     }
     if input.effective_tcp_way == TcpProxyWay::Redirect && proxy.client_proxy {
         write_bypass(&mut s);
+        if input.config.acl_enable {
+            write_acl_redirect_rules(&mut s, &input.acls, &tcp_ports_expr, input.redir_port, input.use_fakedns);
+        }
         if let Some(ref p) = tcp_ports_expr {
             if input.use_fakedns {
                 let _ = writeln!(s, "    ip daddr 198.18.0.0/16 meta l4proto tcp redirect to :{}", input.redir_port);
@@ -199,6 +367,17 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
 
     if proxy.client_proxy {
         write_bypass(&mut s);
+        if input.config.acl_enable {
+            write_acl_tproxy_rules(
+                &mut s,
+                &input.acls,
+                input.effective_tcp_way,
+                &tcp_ports_expr,
+                &udp_ports_expr,
+                input.redir_port,
+                input.use_fakedns,
+            );
+        }
 
         if let Some(ref dp) = tcp_drop {
             if chn_direct {

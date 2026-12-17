@@ -34,6 +34,94 @@ pub fn detect_local_dns(cfg: &GlobalConfig) -> String {
     }
 }
 
+/// Prepare merged runtime domain list files for chinadns-ng (`direct_host` -> chnlist, `proxy_host` -> gfwlist)
+/// and dnsmasq (`block_host` -> `address=/domain/`).
+pub fn prepare_merged_domain_files(
+    cfg: &GlobalConfig,
+    rules_dir: &Path,
+    run_dir: &Path,
+    dnsmasq_conf_dir: &Path,
+) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
+    let _ = fs::create_dir_all(run_dir);
+    let _ = fs::create_dir_all(dnsmasq_conf_dir);
+
+    let read_clean = |p: &Path| -> Vec<String> {
+        fs::read_to_string(p)
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("//"))
+            .map(str::to_string)
+            .collect()
+    };
+
+    // 1. Merged gfwlist + proxy_host
+    let mut gfw_lines = Vec::new();
+    if cfg.proxy.use_gfw_list {
+        if let Some(p) = find_rule_file(rules_dir, "gfwlist") {
+            gfw_lines.extend(read_clean(&p));
+        }
+    }
+    if cfg.proxy.use_proxy_list {
+        if let Some(p) = find_rule_file(rules_dir, "proxy_host") {
+            gfw_lines.extend(read_clean(&p));
+        }
+    }
+    let merged_gfw = if !gfw_lines.is_empty() {
+        let out = run_dir.join("merged_gfwlist.txt");
+        if fs::write(&out, gfw_lines.join("\n") + "\n").is_ok() {
+            Some(out)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    // 2. Merged chnlist + direct_host
+    let mut chn_lines = Vec::new();
+    if cfg.proxy.chn_list == "direct" {
+        if let Some(p) = find_rule_file(rules_dir, "chnlist") {
+            chn_lines.extend(read_clean(&p));
+        }
+    }
+    if cfg.proxy.use_direct_list {
+        if let Some(p) = find_rule_file(rules_dir, "direct_host") {
+            chn_lines.extend(read_clean(&p));
+        }
+    }
+    let merged_chn = if !chn_lines.is_empty() {
+        let out = run_dir.join("merged_chnlist.txt");
+        if fs::write(&out, chn_lines.join("\n") + "\n").is_ok() {
+            Some(out)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    // 3. block_host -> dnsmasq NXDOMAIN/zero-address block rules
+    let block_conf = dnsmasq_conf_dir.join("block_host.conf");
+    let _ = fs::remove_file(&block_conf);
+    if cfg.proxy.use_block_list {
+        if let Some(p) = find_rule_file(rules_dir, "block_host") {
+            let mut conf = String::new();
+            for host in read_clean(&p) {
+                let h = host.trim_start_matches('.').trim_start_matches("domain:");
+                if !h.is_empty() && !h.contains('/') && !h.contains(' ') {
+                    let _ = writeln!(conf, "address=/{h}/");
+                }
+            }
+            if !conf.is_empty() {
+                let _ = fs::write(&block_conf, conf);
+            }
+        }
+    }
+
+    (merged_gfw, merged_chn)
+}
+
 /// Render chinadns-ng config file compatible with OpenWrt chinadns-ng >= 2024.04.
 pub fn render_chinadns_config(
     cfg: &GlobalConfig,
@@ -41,6 +129,8 @@ pub fn render_chinadns_config(
     direct_dns: &str,
     trust_dns_port: u16,
     rules_dir: &Path,
+    gfwlist_override: Option<&Path>,
+    chnlist_override: Option<&Path>,
 ) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "bind-addr 127.0.0.1");
@@ -57,12 +147,16 @@ pub fn render_chinadns_config(
     let _ = writeln!(s, "ipset-name4 inet@{NFT_TABLE}@psw_chn");
     let _ = writeln!(s, "ipset-name6 inet@{NFT_TABLE}@psw_chn6");
 
-    if cfg.proxy.use_gfw_list {
+    if let Some(p) = gfwlist_override {
+        let _ = writeln!(s, "gfwlist-file {}", p.display());
+    } else if cfg.proxy.use_gfw_list {
         if let Some(p) = find_rule_file(rules_dir, "gfwlist") {
             let _ = writeln!(s, "gfwlist-file {}", p.display());
         }
     }
-    if cfg.proxy.chn_list == "direct" {
+    if let Some(p) = chnlist_override {
+        let _ = writeln!(s, "chnlist-file {}", p.display());
+    } else if cfg.proxy.chn_list == "direct" {
         if let Some(p) = find_rule_file(rules_dir, "chnlist") {
             let _ = writeln!(s, "chnlist-file {}", p.display());
         }
