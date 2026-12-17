@@ -67,6 +67,37 @@ mod tests {
         assert!(script.contains("198.18.0.0/16"));
         assert!(script.contains("ip saddr 192.168.1.50 return"));
         assert!(script.contains("ether saddr aa:bb:cc:dd:ee:ff ip protocol tcp"));
+        assert!(script.contains("flags interval, timeout"));
+    }
+
+    #[test]
+    fn redirect_mode_does_not_hijack_ipv6_when_ipv6_tproxy_disabled() {
+        let mut cfg = GlobalConfig::with_defaults();
+        cfg.forwarding.tcp_proxy_way = TcpProxyWay::Redirect;
+        cfg.forwarding.ipv6_tproxy = false;
+        let input = nft::NftRenderInput {
+            config: cfg,
+            redir_port: 1042,
+            dns_redirect_port: 11410,
+            effective_tcp_way: TcpProxyWay::Redirect,
+            vps_ipv4: vec![],
+            vps_ipv6: vec![],
+            wan_ipv4: vec![],
+            wan_ipv6: vec![],
+            chnroute_ipv4: vec![],
+            chnroute_ipv6: vec![],
+            direct_ipv4: vec![],
+            proxy_ipv4: vec![],
+            block_ipv4: vec![],
+            acls: vec![],
+            use_fakedns: true,
+        };
+        let script = nft::render_nft_script(&input);
+        assert!(!script.contains("meta l4proto tcp tcp dport"));
+        assert!(!script.contains("meta l4proto tcp redirect"));
+        assert!(script.contains("ip protocol tcp tcp dport"));
+        assert!(script.contains("ip6 daddr @psw_chn6 return"));
+        assert!(!script.contains("ip6 nexthdr tcp tcp dport"));
     }
 
     #[test]

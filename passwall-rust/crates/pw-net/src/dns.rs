@@ -162,7 +162,7 @@ pub fn render_chinadns_config(
         }
     }
 
-    let _ = writeln!(s, "add-tagchn-ip inet@{NFT_TABLE}@psw_chn_dyn");
+    let _ = writeln!(s, "add-tagchn-ip inet@{NFT_TABLE}@psw_chn_dyn,inet@{NFT_TABLE}@psw_chn_dyn6");
     let _ = writeln!(s, "add-taggfw-ip inet@{NFT_TABLE}@psw_gfw,inet@{NFT_TABLE}@psw_gfw6");
     if cfg.dns.filter_proxy_ipv6 {
         let _ = writeln!(s, "no-ipv6 tag:gfw");

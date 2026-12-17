@@ -77,26 +77,26 @@ fn write_acl_redirect_rules(
                 "global" => {
                     if let Some(p) = eff_ports {
                         if use_fakedns {
-                            let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 meta l4proto tcp redirect to :{redir_port}");
+                            let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol tcp redirect to :{redir_port}");
                         }
-                        let _ = writeln!(s, "    {m} meta l4proto tcp tcp dport {p} redirect to :{redir_port}");
+                        let _ = writeln!(s, "    {m} ip protocol tcp tcp dport {p} redirect to :{redir_port}");
                     }
                     let _ = writeln!(s, "    {m} return");
                 }
                 "gfwlist" => {
                     if let Some(p) = eff_ports {
-                        let _ = writeln!(s, "    {m} ip daddr @psw_proxy tcp dport {p} redirect to :{redir_port}");
-                        let _ = writeln!(s, "    {m} ip daddr @psw_gfw tcp dport {p} redirect to :{redir_port}");
+                        let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                        let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol tcp tcp dport {p} redirect to :{redir_port}");
                     }
                     let _ = writeln!(s, "    {m} return");
                 }
                 "chn_whitelist" => {
                     if let Some(p) = eff_ports {
-                        let _ = writeln!(s, "    {m} ip daddr @psw_proxy tcp dport {p} redirect to :{redir_port}");
-                        let _ = writeln!(s, "    {m} ip daddr @psw_gfw tcp dport {p} redirect to :{redir_port}");
+                        let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                        let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol tcp tcp dport {p} redirect to :{redir_port}");
                         let _ = writeln!(s, "    {m} ip daddr @psw_chn return");
                         let _ = writeln!(s, "    {m} ip daddr @psw_chn_dyn return");
-                        let _ = writeln!(s, "    {m} meta l4proto tcp tcp dport {p} redirect to :{redir_port}");
+                        let _ = writeln!(s, "    {m} ip protocol tcp tcp dport {p} redirect to :{redir_port}");
                     }
                     let _ = writeln!(s, "    {m} return");
                 }
@@ -216,10 +216,11 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
     write_set(&mut s, "psw_proxy", "ipv4_addr", true, &input.proxy_ipv4);
     write_set(&mut s, "psw_block", "ipv4_addr", true, &input.block_ipv4);
 
-    // Dynamic sets populated by chinadns-ng / dnsmasq nftset
-    let _ = writeln!(s, "  set psw_gfw {{\n    type ipv4_addr\n    flags timeout\n    timeout 2h\n  }}");
-    let _ = writeln!(s, "  set psw_gfw6 {{\n    type ipv6_addr\n    flags timeout\n    timeout 2h\n  }}");
-    let _ = writeln!(s, "  set psw_chn_dyn {{\n    type ipv4_addr\n    flags timeout\n    timeout 2h\n  }}");
+    // Dynamic sets populated by chinadns-ng / dnsmasq nftset (chinadns-ng >= 2024 requires interval+timeout flags)
+    let _ = writeln!(s, "  set psw_gfw {{\n    type ipv4_addr\n    flags interval, timeout\n    timeout 2h\n    gc-interval 1h\n  }}");
+    let _ = writeln!(s, "  set psw_gfw6 {{\n    type ipv6_addr\n    flags interval, timeout\n    timeout 2h\n    gc-interval 1h\n  }}");
+    let _ = writeln!(s, "  set psw_chn_dyn {{\n    type ipv4_addr\n    flags interval, timeout\n    timeout 2h\n    gc-interval 1h\n  }}");
+    let _ = writeln!(s, "  set psw_chn_dyn6 {{\n    type ipv6_addr\n    flags interval, timeout\n    timeout 2h\n    gc-interval 1h\n  }}");
 
     let tcp_ports_expr = format_ports_expr(&fwd.tcp_redir_ports);
     let udp_ports_expr = format_ports_expr(&fwd.udp_redir_ports);
@@ -277,22 +278,30 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
         }
         if let Some(ref p) = tcp_ports_expr {
             if input.use_fakedns {
-                let _ = writeln!(s, "    ip daddr 198.18.0.0/16 meta l4proto tcp redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip daddr 198.18.0.0/16 ip protocol tcp redirect to :{}", input.redir_port);
             }
             if proxy.use_proxy_list {
-                let _ = writeln!(s, "    ip daddr @psw_proxy tcp dport {p} redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip daddr @psw_proxy ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
             }
             if proxy.use_gfw_list {
-                let _ = writeln!(s, "    ip daddr @psw_gfw tcp dport {p} redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip daddr @psw_gfw ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 daddr @psw_gfw6 ip6 nexthdr tcp tcp dport {p} redirect to :{}", input.redir_port);
+                }
             }
             if chn_direct {
                 let _ = writeln!(s, "    ip daddr @psw_chn return");
                 let _ = writeln!(s, "    ip daddr @psw_chn_dyn return");
+                let _ = writeln!(s, "    ip6 daddr @psw_chn6 return");
+                let _ = writeln!(s, "    ip6 daddr @psw_chn_dyn6 return");
             } else if chn_proxy {
-                let _ = writeln!(s, "    ip daddr @psw_chn tcp dport {p} redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip daddr @psw_chn ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
             }
             if tcp_default_proxy {
-                let _ = writeln!(s, "    meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 nexthdr tcp tcp dport {p} redirect to :{}", input.redir_port);
+                }
             }
         }
     }
@@ -310,22 +319,30 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
         write_bypass(&mut s);
         if let Some(ref p) = tcp_ports_expr {
             if input.use_fakedns {
-                let _ = writeln!(s, "    ip daddr 198.18.0.0/16 meta l4proto tcp redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip daddr 198.18.0.0/16 ip protocol tcp redirect to :{}", input.redir_port);
             }
             if proxy.use_proxy_list {
-                let _ = writeln!(s, "    ip daddr @psw_proxy tcp dport {p} redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip daddr @psw_proxy ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
             }
             if proxy.use_gfw_list {
-                let _ = writeln!(s, "    ip daddr @psw_gfw tcp dport {p} redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip daddr @psw_gfw ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 daddr @psw_gfw6 ip6 nexthdr tcp tcp dport {p} redirect to :{}", input.redir_port);
+                }
             }
             if chn_direct {
                 let _ = writeln!(s, "    ip daddr @psw_chn return");
                 let _ = writeln!(s, "    ip daddr @psw_chn_dyn return");
+                let _ = writeln!(s, "    ip6 daddr @psw_chn6 return");
+                let _ = writeln!(s, "    ip6 daddr @psw_chn_dyn6 return");
             } else if chn_proxy {
-                let _ = writeln!(s, "    ip daddr @psw_chn tcp dport {p} redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip daddr @psw_chn ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
             }
             if tcp_default_proxy {
-                let _ = writeln!(s, "    meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 nexthdr tcp tcp dport {p} redirect to :{}", input.redir_port);
+                }
             }
         }
     }
@@ -448,6 +465,7 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
             let _ = writeln!(s, "    ip daddr @psw_chn_dyn return");
             if fwd.ipv6_tproxy {
                 let _ = writeln!(s, "    ip6 daddr @psw_chn6 return");
+                let _ = writeln!(s, "    ip6 daddr @psw_chn_dyn6 return");
             }
         }
 
@@ -523,6 +541,7 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
             let _ = writeln!(s, "    ip daddr @psw_chn_dyn return");
             if fwd.ipv6_tproxy {
                 let _ = writeln!(s, "    ip6 daddr @psw_chn6 return");
+                let _ = writeln!(s, "    ip6 daddr @psw_chn_dyn6 return");
             }
         }
         if input.effective_tcp_way == TcpProxyWay::Tproxy && tcp_default_proxy {
