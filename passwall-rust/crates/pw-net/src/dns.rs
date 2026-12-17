@@ -185,6 +185,29 @@ pub fn render_chinadns_config(
     s
 }
 
+/// Write dnsmasq bypass rules so proxy server hostnames always resolve via direct ISP DNS
+/// (preventing chinadns-ng FakeDNS / no-ipv6 from breaking IPv6-only proxy nodes).
+pub fn write_vps_dns_bypass(dnsmasq_conf_dir: &Path, hosts: &[String], direct_dns: &str) {
+    let _ = fs::create_dir_all(dnsmasq_conf_dir);
+    let path = dnsmasq_conf_dir.join("vps_hosts.conf");
+    let _ = fs::remove_file(&path);
+    let dns_target = normalize_dns_addr(direct_dns);
+    let mut conf = String::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for h in hosts {
+        let host = h.trim().trim_end_matches('.');
+        if host.is_empty() || host.parse::<IpAddr>().is_ok() || host.contains('/') || host.contains(' ') {
+            continue;
+        }
+        if seen.insert(host.to_ascii_lowercase()) {
+            let _ = writeln!(conf, "server=/{host}/{dns_target}");
+        }
+    }
+    if !conf.is_empty() {
+        let _ = fs::write(&path, conf);
+    }
+}
+
 /// Render dedicated dnsmasq instance config forwarding to chinadns-ng or core DNS port.
 pub fn render_dnsmasq_config(
     listen_port: u16,

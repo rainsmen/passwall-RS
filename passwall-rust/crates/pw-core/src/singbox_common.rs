@@ -563,7 +563,25 @@ fn build_for_flavor(
     }
 
     if !has_direct_dns {
-        dns_servers.push(json!({ "type": "local", "tag": "direct" }));
+        if let Some((ref addr, port)) = req.direct_dns_udp {
+            dns_servers.push(json!({
+                "tag": "direct",
+                "type": "udp",
+                "server": addr,
+                "server_port": port,
+                "detour": "direct"
+            }));
+        } else if let Some((ref addr, port)) = req.direct_dns_tcp {
+            dns_servers.push(json!({
+                "tag": "direct",
+                "type": "tcp",
+                "server": addr,
+                "server_port": port,
+                "detour": "direct"
+            }));
+        } else {
+            dns_servers.push(json!({ "type": "local", "tag": "direct" }));
+        }
     }
 
     // Extra per-node DNS servers

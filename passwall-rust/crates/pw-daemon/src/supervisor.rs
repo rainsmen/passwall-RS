@@ -3,7 +3,7 @@ use pw_model::{CoreType, DnsMode, DnsShunt, Protocol, Store, StoreSnapshot, TcpP
 use pw_net::conflict::{ConflictReport, detect_conflicts};
 use pw_net::dns::{
     detect_local_dns, find_rule_file, prepare_merged_domain_files, render_chinadns_config,
-    render_dnsmasq_config,
+    render_dnsmasq_config, write_vps_dns_bypass,
 };
 use pw_net::nft::{
     NftRenderInput, apply_nft, load_ip_list_file, render_nft_script, resolve_hosts_to_ips,
@@ -420,6 +420,13 @@ impl Supervisor {
         }
 
         let mut dns_redirect_port = dns_upstream_port;
+        let all_node_hosts: Vec<String> = snap
+            .nodes
+            .iter()
+            .filter(|n| !n.address.is_empty())
+            .map(|n| n.address.clone())
+            .collect();
+        write_vps_dns_bypass(&dnsmasq_conf_dir, &all_node_hosts, &local_dns);
         if let Some(dnsmasq_bin) = find_bin("dnsmasq") {
             let dm_port = snap.config.forwarding.dnsmasq_port;
             let dm_conf_path = run_dir.join("dnsmasq.conf");
@@ -449,6 +456,7 @@ impl Supervisor {
                             local_socks_port: Some(s.port),
                             local_http_address: if s.http_port > 0 { Some(if s.bind_local { "127.0.0.1".into() } else { "0.0.0.0".into() }) } else { None },
                             local_http_port: (s.http_port > 0).then_some(s.http_port),
+                            direct_dns_udp: Some((direct_dns_host.clone(), direct_dns_port)),
                             ..Default::default()
                         };
                         if let Ok(sg) = s_adapter.generate_config(&s_req, &snap) {

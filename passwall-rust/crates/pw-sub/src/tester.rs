@@ -24,7 +24,11 @@ pub async fn tcp_ping_nodes(nodes: &[Node], timeout_ms: u64) -> Vec<PingResult> 
         let port = node.port;
         handles.push(tokio::spawn(async move {
             let start = Instant::now();
-            let target = format!("{addr}:{port}");
+            let target = if addr.contains(':') && !addr.starts_with('[') {
+                format!("[{addr}]:{port}")
+            } else {
+                format!("{addr}:{port}")
+            };
             match tokio::time::timeout(Duration::from_millis(timeout_ms), TcpStream::connect(&target)).await {
                 Ok(Ok(_)) => PingResult {
                     node_id: id,
@@ -87,11 +91,13 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
     let bin = adapter.binary_path(&snap.config.apps);
     let cfg_path = std::env::temp_dir().join(format!("pw_urltest_{node_id}_{local_port}.json"));
 
+    let direct_dns = detect_direct_dns_for_test(&snap.config.dns.direct_dns);
     let req = CoreRunRequest {
         flag: format!("urltest_{node_id}"),
         node_id: Some(node.id.clone()),
         local_socks_address: Some("127.0.0.1".into()),
         local_socks_port: Some(local_port),
+        direct_dns_udp: Some(direct_dns),
         ..Default::default()
     };
 
@@ -193,6 +199,37 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
             error: Some(e.to_string()),
         },
     }
+}
+
+fn detect_direct_dns_for_test(fallback_dns: &str) -> (String, u16) {
+    for candidate in [
+        "/tmp/resolv.conf.d/resolv.conf.auto",
+        "/tmp/resolv.conf.auto",
+    ] {
+        if let Ok(text) = std::fs::read_to_string(candidate) {
+            for line in text.lines() {
+                if let Some(ip) = line.trim().strip_prefix("nameserver ") {
+                    let ip = ip.trim();
+                    if let Ok(std::net::IpAddr::V4(v4)) = ip.parse::<std::net::IpAddr>() {
+                        if !v4.is_loopback() {
+                            return (v4.to_string(), 53);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let raw = if fallback_dns.trim().is_empty() {
+        "223.5.5.5"
+    } else {
+        fallback_dns.trim()
+    };
+    if let Some((h, p)) = raw.rsplit_once('#').or_else(|| raw.rsplit_once(':')) {
+        if let Ok(port) = p.parse::<u16>() {
+            return (h.to_string(), port);
+        }
+    }
+    (raw.to_string(), 53)
 }
 
 fn pick_free_port() -> Option<u16> {
