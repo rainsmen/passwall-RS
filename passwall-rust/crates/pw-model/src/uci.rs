@@ -6,7 +6,64 @@ use crate::{
     TcpProxyWay, TlsConfig, TransportConfig, TuicConfig, UrlTestConfig, WireguardConfig,
     XmuxConfig,
 };
-use std::collections::BTreeMap;
+use serde::Serialize;
+use std::collections::{BTreeMap, HashSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImportMode {
+    Merge,
+    Replace,
+}
+
+impl ImportMode {
+    pub fn parse(raw: &str) -> Result<Self, ModelError> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "merge" => Ok(Self::Merge),
+            "replace" => Ok(Self::Replace),
+            other => Err(ModelError::Invalid(format!(
+                "unknown import mode '{other}'; expected 'merge' or 'replace'"
+            ))),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Replace => "replace",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct UciImportReport {
+    pub global_fields: usize,
+    pub nodes: usize,
+    pub nodes_skipped: usize,
+    pub shunt_rules: usize,
+    pub acls: usize,
+    pub socks: usize,
+    pub subscriptions: usize,
+    pub skipped_reasons: Vec<String>,
+    pub invalid_refs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CollectionDiff {
+    pub added: usize,
+    pub updated: usize,
+    pub removed: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct UciImportPreview {
+    pub mode: &'static str,
+    pub nodes: CollectionDiff,
+    pub shunt_rules: CollectionDiff,
+    pub acls: CollectionDiff,
+    pub socks: CollectionDiff,
+    pub subscriptions: CollectionDiff,
+}
 
 #[derive(Debug, Clone)]
 pub struct UciSection {
@@ -43,8 +100,9 @@ pub fn parse_uci(input: &str) -> Result<Vec<UciSection>, ModelError> {
                 let c = bytes[*idx];
                 if q == b'"' && c == b'\\' && *idx + 1 < len {
                     *idx += 1;
-                    out.push(bytes[*idx] as char);
-                    *idx += 1;
+                    let ch = input[*idx..].chars().next().unwrap();
+                    out.push(ch);
+                    *idx += ch.len_utf8();
                     continue;
                 }
                 if c == q {
@@ -136,6 +194,60 @@ fn opt_bool(s: &UciSection, key: &str, default: bool) -> bool {
     }
 }
 
+fn opt_node_ref(sec: &UciSection, key: &str) -> Option<String> {
+    opt(sec, key)
+        .filter(|v| !v.eq_ignore_ascii_case("nil"))
+        .map(str::to_string)
+}
+
+fn count_known_global_fields(sec: &UciSection) -> usize {
+    let known_opts: &[&str] = match sec.section_type.as_str() {
+        "global" => &[
+            "enabled", "node", "node_socks_port", "node_socks_bind_local", "socks_enabled",
+            "acl_enable", "dns_shunt", "dns_mode", "v2ray_dns_mode", "direct_dns_mode",
+            "direct_dns", "remote_dns", "remote_dns_doh", "remote_dns_client_ip",
+            "remote_fakedns", "remote_rewrite_ttl", "filter_proxy_ipv6", "dns_redirect",
+            "chinadns_ng_default_tag", "use_default_dns", "force_https_soa", "proxy_mode_preset",
+            "use_direct_list", "use_proxy_list", "use_block_list", "use_gfw_list", "chn_list",
+            "tcp_proxy_mode", "udp_proxy_mode", "localhost_proxy", "client_proxy", "log_node",
+            "loglevel", "log_chinadns_ng",
+        ],
+        "global_forwarding" => &[
+            "tcp_proxy_way", "ipv6_tproxy", "lan_ip_direct", "tcp_no_redir_ports",
+            "udp_no_redir_ports", "tcp_proxy_drop_ports", "udp_proxy_drop_ports",
+            "tcp_redir_ports", "udp_redir_ports",
+        ],
+        "global_app" => &[
+            "tachyon_file", "tachyon_variant", "tachyon_prerelease", "sing_box_file",
+            "xray_file", "geoview_file", "gh_proxy_url",
+        ],
+        "global_singbox" | "global_tachyon" => &["fragment", "record_fragment"],
+        "global_rules" => &["v2ray_location_asset", "geoip_url", "geosite_url"],
+        "global_subscribe" => &[
+            "filter_keyword_mode", "ss_type", "trojan_type", "vmess_type", "vless_type",
+            "hysteria2_type", "other_type",
+        ],
+        _ => &[],
+    };
+    let known_lists: &[&str] = match sec.section_type.as_str() {
+        "global_rules" => &["gfwlist_url", "chnroute_url", "chnroute6_url", "chnlist_url"],
+        "global_subscribe" => &["filter_discard_list", "filter_keep_list"],
+        _ => &[],
+    };
+    let mut n = 0usize;
+    for k in known_opts {
+        if opt(sec, k).is_some() {
+            n += 1;
+        }
+    }
+    for k in known_lists {
+        if sec.lists.get(*k).is_some_and(|l| l.iter().any(|s| !s.trim().is_empty())) {
+            n += 1;
+        }
+    }
+    n
+}
+
 fn split_lines(text: &str) -> Vec<String> {
     text.lines()
         .map(|l| l.trim())
@@ -153,8 +265,26 @@ fn split_csv(text: &str) -> Vec<String> {
 }
 
 /// Convert a legacy OpenWrt `/etc/config/passwall` text into a `StoreSnapshot`.
+/// Rejects empty files, unrelated UCI configs, and bare section headers containing no
+/// importable settings or objects so an accidental empty import can never wipe data.
 pub fn import_uci_str(input: &str) -> Result<StoreSnapshot, ModelError> {
+    import_uci_str_with_report(input).map(|(snap, _)| snap)
+}
+
+pub fn import_uci_str_with_report(
+    input: &str,
+) -> Result<(StoreSnapshot, UciImportReport), ModelError> {
+    if input.trim().is_empty() {
+        return Err(ModelError::Invalid(
+            "UCI input is empty; refusing to import empty configuration".into(),
+        ));
+    }
     let sections = parse_uci(input)?;
+    let mut recognized_sections = 0usize;
+    let mut global_fields = 0usize;
+    let mut nodes_skipped = 0usize;
+    let mut skipped_reasons: Vec<String> = Vec::new();
+    let mut invalid_refs: Vec<String> = Vec::new();
     let mut config = GlobalConfig::with_defaults();
     let mut nodes = Vec::new();
     let mut shunt_rules = Vec::new();
@@ -168,13 +298,47 @@ pub fn import_uci_str(input: &str) -> Result<StoreSnapshot, ModelError> {
         if sec.section_type == "shunt_rules" {
             shunt_rule_ids.push(sec.name.clone());
         }
+        if matches!(
+            sec.section_type.as_str(),
+            "global"
+                | "global_forwarding"
+                | "global_app"
+                | "global_rules"
+                | "global_subscribe"
+                | "global_singbox"
+                | "global_tachyon"
+                | "shunt_rules"
+                | "nodes"
+                | "acl_rule"
+                | "socks"
+                | "subscribe_list"
+        ) {
+            recognized_sections += 1;
+            if sec.section_type.starts_with("global") {
+                let field_count = count_known_global_fields(sec);
+                if field_count == 0 {
+                    skipped_reasons.push(format!(
+                        "section '{}' ({}) has no recognized non-empty options",
+                        sec.name, sec.section_type
+                    ));
+                } else {
+                    global_fields += field_count;
+                }
+            }
+        }
+    }
+
+    if recognized_sections == 0 {
+        return Err(ModelError::Invalid(
+            "UCI input contains no valid PassWall sections; refusing to import".into(),
+        ));
     }
 
     for sec in &sections {
         match sec.section_type.as_str() {
             "global" => {
                 config.enabled = opt_bool(sec, "enabled", false);
-                config.node = opt(sec, "node").map(str::to_string);
+                config.node = opt_node_ref(sec, "node");
                 if let Some(p) = opt(sec, "node_socks_port").and_then(|v| v.parse().ok()) {
                     config.node_socks_port = p;
                 }
@@ -354,6 +518,18 @@ pub fn import_uci_str(input: &str) -> Result<StoreSnapshot, ModelError> {
                 config.subscribe.other_type = opt(sec, "other_type").map(str::to_string);
             }
             "shunt_rules" => {
+                let has_valid = opt(sec, "domain_list").is_some()
+                    || opt(sec, "ip_list").is_some()
+                    || opt(sec, "port").is_some()
+                    || opt(sec, "network").is_some()
+                    || opt(sec, "protocol").is_some()
+                    || opt(sec, "inbound").is_some()
+                    || opt(sec, "source").is_some()
+                    || opt(sec, "remarks").is_some();
+                if !has_valid {
+                    skipped_reasons.push(format!("shunt_rules '{}': no recognized options", sec.name));
+                    continue;
+                }
                 shunt_rules.push(ShuntRule {
                     id: sec.name.clone(),
                     remarks: opt(sec, "remarks").unwrap_or(&sec.name).into(),
@@ -377,21 +553,39 @@ pub fn import_uci_str(input: &str) -> Result<StoreSnapshot, ModelError> {
             "nodes" => {
                 if let Some(node) = uci_to_node(sec, &shunt_rule_ids) {
                     nodes.push(node);
+                } else {
+                    nodes_skipped += 1;
+                    let raw_type = opt(sec, "type").unwrap_or("<missing>");
+                    let raw_proto = opt(sec, "protocol").unwrap_or("<missing>");
+                    skipped_reasons.push(format!(
+                        "node '{}': unsupported or incomplete type='{raw_type}' protocol='{raw_proto}'",
+                        sec.name
+                    ));
                 }
             }
             "acl_rule" => {
+                let sources: Vec<String> = opt(sec, "sources")
+                    .map(|v| v.split_whitespace().map(str::to_string).collect())
+                    .or_else(|| sec.lists.get("sources").cloned())
+                    .unwrap_or_default();
+                let has_valid = !sources.is_empty()
+                    || opt(sec, "mode").is_some()
+                    || opt(sec, "interface").is_some()
+                    || opt_node_ref(sec, "node").is_some()
+                    || opt(sec, "enabled").is_some();
+                if !has_valid {
+                    skipped_reasons.push(format!("acl_rule '{}': no recognized options", sec.name));
+                    continue;
+                }
                 acls.push(AclRule {
                     id: sec.name.clone(),
                     enabled: opt_bool(sec, "enabled", false),
                     remarks: opt(sec, "remarks").unwrap_or(&sec.name).into(),
                     interface: opt(sec, "interface").map(str::to_string),
-                    sources: opt(sec, "sources")
-                        .map(|v| v.split_whitespace().map(str::to_string).collect())
-                        .or_else(|| sec.lists.get("sources").cloned())
-                        .unwrap_or_default(),
+                    sources,
                     mode: opt(sec, "mode").unwrap_or("1").into(),
                     use_global_config: opt_bool(sec, "use_global_config", false),
-                    node: opt(sec, "node").map(str::to_string),
+                    node: opt_node_ref(sec, "node"),
                     dns_shunt: opt(sec, "dns_shunt").map(str::to_string),
                     dns_mode: opt(sec, "dns_mode").map(str::to_string),
                     remote_dns_protocol: opt(sec, "v2ray_dns_mode").map(str::to_string),
@@ -409,21 +603,32 @@ pub fn import_uci_str(input: &str) -> Result<StoreSnapshot, ModelError> {
                 });
             }
             "socks" => {
+                let node_ref = opt_node_ref(sec, "node");
+                let port_opt = opt(sec, "port").and_then(|v| v.parse::<u16>().ok()).filter(|&p| p > 0);
+                let http_port_opt = opt(sec, "http_port").and_then(|v| v.parse::<u16>().ok());
+                if node_ref.is_none() && port_opt.is_none() && http_port_opt.is_none() {
+                    skipped_reasons.push(format!("socks '{}': missing node/port options", sec.name));
+                    continue;
+                }
                 socks.push(SocksService {
                     id: sec.name.clone(),
                     enabled: opt_bool(sec, "enabled", false),
-                    node: opt(sec, "node").unwrap_or_default().into(),
+                    node: node_ref.unwrap_or_default(),
                     bind_local: opt_bool(sec, "bind_local", false),
-                    port: opt(sec, "port").and_then(|v| v.parse().ok()).unwrap_or(1080),
-                    http_port: opt(sec, "http_port").and_then(|v| v.parse().ok()).unwrap_or(0),
+                    port: port_opt.unwrap_or(1080),
+                    http_port: http_port_opt.unwrap_or(0),
                     log: opt_bool(sec, "log", false),
                 });
             }
             "subscribe_list" => {
+                let Some(url) = opt(sec, "url") else {
+                    skipped_reasons.push(format!("subscribe_list '{}': missing url", sec.name));
+                    continue;
+                };
                 subscriptions.push(Subscription {
                     id: sec.name.clone(),
                     remark: opt(sec, "remark").unwrap_or(&sec.name).into(),
-                    url: opt(sec, "url").unwrap_or_default().into(),
+                    url: url.into(),
                     allow_insecure: opt(sec, "allowInsecure").map(|v| v == "1"),
                     user_agent: opt(sec, "user_agent").map(str::to_string),
                     access_mode: opt(sec, "access_mode").map(str::to_string),
@@ -445,14 +650,206 @@ pub fn import_uci_str(input: &str) -> Result<StoreSnapshot, ModelError> {
         }
     }
 
-    Ok(StoreSnapshot {
-        config,
-        nodes,
-        shunt_rules,
-        acls,
-        socks,
-        subscriptions,
-    })
+    let importable_total = global_fields
+        + nodes.len()
+        + shunt_rules.len()
+        + acls.len()
+        + socks.len()
+        + subscriptions.len();
+    if importable_total == 0 {
+        let detail = if skipped_reasons.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", skipped_reasons.join("; "))
+        };
+        return Err(ModelError::Invalid(format!(
+            "UCI input contains no importable PassWall settings or entries{detail}; refusing to import"
+        )));
+    }
+
+    // Reject self-referential or cyclic node graphs (URLTest / Balancing / Preproxy / Shunt) upfront
+    crate::validate_nodes_graph(&nodes).map_err(ModelError::Invalid)?;
+
+    // Validate active node and component node references
+    let node_ids: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    if let Some(ref active_id) = config.node {
+        if !active_id.is_empty()
+            && active_id != "nil"
+            && !node_ids.contains(active_id.as_str())
+        {
+            invalid_refs.push(format!("global.node -> '{active_id}' not found in imported nodes"));
+            if !nodes.is_empty() {
+                config.node = None;
+            }
+        }
+    }
+    for s in &socks {
+        if !s.node.is_empty() && s.node != "nil" && !node_ids.contains(s.node.as_str()) {
+            invalid_refs.push(format!("socks '{}' -> node '{}' not found", s.id, s.node));
+        }
+    }
+    for a in &acls {
+        if let Some(ref nid) = a.node {
+            if !nid.is_empty() && nid != "nil" && !node_ids.contains(nid.as_str()) {
+                invalid_refs.push(format!("acl '{}' -> node '{nid}' not found", a.id));
+            }
+        }
+    }
+
+    let report = UciImportReport {
+        global_fields,
+        nodes: nodes.len(),
+        nodes_skipped,
+        shunt_rules: shunt_rules.len(),
+        acls: acls.len(),
+        socks: socks.len(),
+        subscriptions: subscriptions.len(),
+        skipped_reasons,
+        invalid_refs,
+    };
+
+    Ok((
+        StoreSnapshot {
+            config,
+            nodes,
+            shunt_rules,
+            acls,
+            socks,
+            subscriptions,
+        },
+        report,
+    ))
+}
+
+fn diff_ids<'a>(
+    existing: impl IntoIterator<Item = &'a str>,
+    incoming: impl IntoIterator<Item = &'a str>,
+    mode: ImportMode,
+) -> CollectionDiff {
+    let old_set: HashSet<&str> = existing.into_iter().collect();
+    let new_set: HashSet<&str> = incoming.into_iter().collect();
+    let mut added = 0usize;
+    let mut updated = 0usize;
+    for id in &new_set {
+        if old_set.contains(id) {
+            updated += 1;
+        } else {
+            added += 1;
+        }
+    }
+    let removed = match mode {
+        ImportMode::Merge => 0,
+        ImportMode::Replace => old_set.iter().filter(|id| !new_set.contains(*id)).count(),
+    };
+    CollectionDiff {
+        added,
+        updated,
+        removed,
+    }
+}
+
+/// Preview what a UCI import will add, update (same-ID overwrite), and remove under `mode`.
+pub fn preview_uci_import(
+    existing: &StoreSnapshot,
+    incoming: &StoreSnapshot,
+    mode: ImportMode,
+) -> UciImportPreview {
+    UciImportPreview {
+        mode: mode.as_str(),
+        nodes: diff_ids(
+            existing.nodes.iter().map(|x| x.id.as_str()),
+            incoming.nodes.iter().map(|x| x.id.as_str()),
+            mode,
+        ),
+        shunt_rules: diff_ids(
+            existing.shunt_rules.iter().map(|x| x.id.as_str()),
+            incoming.shunt_rules.iter().map(|x| x.id.as_str()),
+            mode,
+        ),
+        acls: diff_ids(
+            existing.acls.iter().map(|x| x.id.as_str()),
+            incoming.acls.iter().map(|x| x.id.as_str()),
+            mode,
+        ),
+        socks: diff_ids(
+            existing.socks.iter().map(|x| x.id.as_str()),
+            incoming.socks.iter().map(|x| x.id.as_str()),
+            mode,
+        ),
+        subscriptions: diff_ids(
+            existing.subscriptions.iter().map(|x| x.id.as_str()),
+            incoming.subscriptions.iter().map(|x| x.id.as_str()),
+            mode,
+        ),
+    }
+}
+
+/// Sanitize a snapshot for `replace` mode so `config.node` never dangles on a missing node.
+pub fn sanitize_replace_snapshot(mut incoming: StoreSnapshot) -> StoreSnapshot {
+    if let Some(ref active_id) = incoming.config.node {
+        if !incoming.nodes.iter().any(|n| n.id == *active_id) {
+            incoming.config.node = None;
+        }
+    }
+    incoming
+}
+
+/// Merge an imported snapshot into an existing snapshot without discarding existing nodes/rules.
+/// Same-ID items in `incoming` overwrite the matching item in `base`; unmatched items in `base` are preserved.
+pub fn merge_snapshots(mut base: StoreSnapshot, incoming: StoreSnapshot) -> StoreSnapshot {
+    for n in incoming.nodes {
+        if let Some(slot) = base.nodes.iter_mut().find(|x| x.id == n.id) {
+            *slot = n;
+        } else {
+            base.nodes.push(n);
+        }
+    }
+    for r in incoming.shunt_rules {
+        if let Some(slot) = base.shunt_rules.iter_mut().find(|x| x.id == r.id) {
+            *slot = r;
+        } else {
+            base.shunt_rules.push(r);
+        }
+    }
+    for a in incoming.acls {
+        if let Some(slot) = base.acls.iter_mut().find(|x| x.id == a.id) {
+            *slot = a;
+        } else {
+            base.acls.push(a);
+        }
+    }
+    for s in incoming.socks {
+        if let Some(slot) = base.socks.iter_mut().find(|x| x.id == s.id) {
+            *slot = s;
+        } else {
+            base.socks.push(s);
+        }
+    }
+    for sub in incoming.subscriptions {
+        if let Some(slot) = base.subscriptions.iter_mut().find(|x| x.id == sub.id) {
+            *slot = sub;
+        } else {
+            base.subscriptions.push(sub);
+        }
+    }
+    if base.config.node.is_none() {
+        if let Some(ref candidate_node) = incoming.config.node {
+            if base.nodes.iter().any(|n| n.id == *candidate_node) {
+                base.config.node = Some(candidate_node.clone());
+            }
+        }
+    }
+    base
+}
+
+/// Merge `incoming` into `base` and validate that the combined node graph has no reference cycles.
+pub fn merge_snapshots_validated(
+    base: StoreSnapshot,
+    incoming: StoreSnapshot,
+) -> Result<StoreSnapshot, ModelError> {
+    let merged = merge_snapshots(base, incoming);
+    crate::validate_nodes_graph(&merged.nodes).map_err(ModelError::Invalid)?;
+    Ok(merged)
 }
 
 fn uci_to_node(sec: &UciSection, shunt_rule_ids: &[String]) -> Option<Node> {
@@ -841,7 +1238,48 @@ fn uci_to_node(sec: &UciSection, shunt_rule_ids: &[String]) -> Option<Node> {
         }
     }
 
+    // Validate protocol-required fields so incomplete placeholder node sections are rejected
+    if !node_has_required_fields(&node) {
+        return None;
+    }
+
     Some(node)
+}
+
+fn node_has_required_fields(node: &Node) -> bool {
+    match node.protocol {
+        Protocol::Shunt => node.shunt.is_some(),
+        Protocol::UrlTest | Protocol::Balancing => node
+            .urltest
+            .as_ref()
+            .is_some_and(|u| !u.nodes.is_empty()),
+        Protocol::Iface => node.iface.as_deref().is_some_and(|s| !s.trim().is_empty()),
+        Protocol::Vless | Protocol::Vmess => {
+            !node.address.trim().is_empty()
+                && node.port > 0
+                && node.uuid.as_deref().is_some_and(|s| !s.trim().is_empty())
+        }
+        Protocol::Trojan | Protocol::Hysteria2 | Protocol::Anytls => {
+            !node.address.trim().is_empty()
+                && node.port > 0
+                && node.password.as_deref().is_some_and(|s| !s.trim().is_empty())
+        }
+        Protocol::Shadowsocks => {
+            !node.address.trim().is_empty()
+                && node.port > 0
+                && node.password.as_deref().is_some_and(|s| !s.trim().is_empty())
+                && node.method.as_deref().is_some_and(|s| !s.trim().is_empty())
+        }
+        Protocol::Wireguard | Protocol::Amneziawg => {
+            !node.address.trim().is_empty()
+                && node.port > 0
+                && node
+                    .wireguard
+                    .as_ref()
+                    .is_some_and(|w| !w.private_key.trim().is_empty())
+        }
+        _ => !node.address.trim().is_empty() && node.port > 0,
+    }
 }
 
 fn parse_protocol(raw: &str) -> Option<Protocol> {

@@ -174,6 +174,21 @@ pub struct ForwardingConfig {
     pub dns_listen_port: u16,
     pub chinadns_port: u16,
     pub dnsmasq_port: u16,
+    pub route_table: u32,
+}
+
+impl ForwardingConfig {
+    /// Validate and return the policy routing table ID.
+    /// Linux reserves 0 (unspec), 253 (default), 254 (main), 255 (local).
+    pub fn validated_route_table(&self) -> Result<u32, String> {
+        let t = if self.route_table == 0 { 101 } else { self.route_table };
+        if matches!(t, 253 | 254 | 255) {
+            return Err(format!(
+                "Invalid forwarding.route_table={t}: Linux reserves tables 253, 254, and 255"
+            ));
+        }
+        Ok(t)
+    }
 }
 
 impl Default for ForwardingConfig {
@@ -192,6 +207,7 @@ impl Default for ForwardingConfig {
             dns_listen_port: 15363,
             chinadns_port: 15365,
             dnsmasq_port: 11410,
+            route_table: 101,
         }
     }
 }
@@ -226,6 +242,10 @@ pub struct AppConfig {
     pub geoview_file: String,
     pub chinadns_ng_file: String,
     pub gh_proxy_url: String,
+    /// When true and the local proxy service is running, component/rule updates route via local SOCKS5 proxy.
+    pub use_proxy_for_updates: bool,
+    /// Security opt-in: allow installing component updates even when upstream release metadata omits a SHA256 digest.
+    pub allow_unverified_component_update: bool,
 }
 
 impl Default for AppConfig {
@@ -239,6 +259,8 @@ impl Default for AppConfig {
             geoview_file: "/usr/bin/geoview".into(),
             chinadns_ng_file: "/usr/bin/chinadns-ng".into(),
             gh_proxy_url: String::new(),
+            use_proxy_for_updates: true,
+            allow_unverified_component_update: false,
         }
     }
 }
@@ -279,7 +301,7 @@ impl Default for RulesConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct SubscribeGlobalConfig {
     pub filter_keyword_mode: u8,

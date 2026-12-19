@@ -87,12 +87,14 @@ impl Protocol {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Node {
     pub id: String,
     pub remarks: String,
     pub group: String,
+    /// Stable subscription identifier when `add_mode == 2`.
+    pub sub_id: Option<String>,
     /// 0 = manual, 1 = imported link, 2 = subscription
     pub add_mode: u8,
     pub core_type: CoreType,
@@ -143,6 +145,7 @@ impl Default for Node {
             id: String::new(),
             remarks: String::new(),
             group: String::new(),
+            sub_id: None,
             add_mode: 0,
             core_type: CoreType::Tachyon,
             protocol: Protocol::Vless,
@@ -180,7 +183,7 @@ impl Default for Node {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct TlsConfig {
     pub enabled: bool,
@@ -197,7 +200,7 @@ pub struct TlsConfig {
     pub ech: Option<EchConfig>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct RealityConfig {
     pub public_key: String,
@@ -206,14 +209,14 @@ pub struct RealityConfig {
     pub support_x25519mlkem768: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct EchConfig {
     pub config: Option<String>,
     pub query_server_name: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TransportConfig {
     Tcp {
@@ -261,7 +264,7 @@ pub enum TransportConfig {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct XmuxConfig {
     pub max_concurrency: Option<String>,
@@ -272,7 +275,7 @@ pub struct XmuxConfig {
     pub h_keep_alive_period: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct MuxConfig {
     pub enabled: bool,
@@ -284,7 +287,7 @@ pub struct MuxConfig {
     pub brutal_down_mbps: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ShadowTlsConfig {
     pub version: u8,
@@ -294,14 +297,14 @@ pub struct ShadowTlsConfig {
     pub fingerprint: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct PluginConfig {
     pub name: String,
     pub opts: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Hysteria2Config {
     pub hop_ports: Option<String>,
@@ -319,7 +322,7 @@ pub struct Hysteria2Config {
     pub disable_mtu_discovery: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct TuicConfig {
     pub congestion_control: Option<String>,
@@ -329,7 +332,7 @@ pub struct TuicConfig {
     pub alpn: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct NaiveConfig {
     pub insecure_concurrency: u16,
@@ -337,7 +340,7 @@ pub struct NaiveConfig {
     pub congestion_control: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct WireguardConfig {
     pub local_address: Vec<String>,
@@ -350,7 +353,7 @@ pub struct WireguardConfig {
     pub amnezia: Option<AmneziaWgConfig>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct AmneziaWgConfig {
     pub jc: Option<u32>,
@@ -372,7 +375,7 @@ pub struct AmneziaWgConfig {
     pub header_protection_key: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct MasqueConfig {
     pub profile: Option<String>,
@@ -387,7 +390,7 @@ pub struct MasqueConfig {
     pub headers: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ShuntConfig {
     pub default_node: String,
@@ -399,7 +402,7 @@ pub struct ShuntConfig {
     pub rules: BTreeMap<String, ShuntRuleTarget>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ShuntRuleTarget {
     pub target: String,
@@ -407,7 +410,7 @@ pub struct ShuntRuleTarget {
     pub fakedns: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct UrlTestConfig {
     pub nodes: Vec<String>,
@@ -418,7 +421,7 @@ pub struct UrlTestConfig {
     pub interrupt_exist_connections: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum ChainProxy {
     Preproxy { node_id: String },
@@ -426,13 +429,13 @@ pub enum ChainProxy {
     OutboundIface { iface: String },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeDnsResolver {
     pub proto: String,
     pub server: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ShuntRule {
     pub id: String,
@@ -448,7 +451,7 @@ pub struct ShuntRule {
     pub invert: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct AclRule {
     pub id: String,
@@ -475,7 +478,7 @@ pub struct AclRule {
     pub udp_redir_ports: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct SocksService {
     pub id: String,
@@ -487,7 +490,7 @@ pub struct SocksService {
     pub log: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Subscription {
     pub id: String,
@@ -508,4 +511,160 @@ pub struct Subscription {
     pub rem_traffic: Option<String>,
     pub expired_date: Option<String>,
     pub md5: Option<String>,
+}
+
+/// Detect reference cycles across `URLTest`/`Balancing` members, `Shunt` targets, and
+/// `ChainProxy` (`Preproxy`/`Landing`) links using an explicit heap stack + three-color DFS
+/// (O(1) call-stack depth — immune to stack overflow on arbitrarily deep acyclic chains).
+/// Shared non-cyclic DAG children are allowed.
+pub fn validate_nodes_graph(nodes: &[Node]) -> Result<(), String> {
+    use std::collections::HashMap;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Color {
+        Unvisited,
+        Visiting,
+        Visited,
+    }
+
+    let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let mut color: HashMap<&str, Color> =
+        nodes.iter().map(|n| (n.id.as_str(), Color::Unvisited)).collect();
+
+    fn collect_edges(node: &Node) -> Vec<&str> {
+        let mut edges = Vec::new();
+        if let Some(ref ut) = node.urltest {
+            for mid in &ut.nodes {
+                if !mid.is_empty() {
+                    edges.push(mid.as_str());
+                }
+            }
+        }
+        if let Some(ref sh) = node.shunt {
+            if !sh.default_node.is_empty() && !sh.default_node.starts_with('_') {
+                edges.push(sh.default_node.as_str());
+            }
+            for rt in sh.rules.values() {
+                if !rt.target.is_empty() && !rt.target.starts_with('_') {
+                    edges.push(rt.target.as_str());
+                }
+                if let Some(ref pt) = rt.proxy_tag {
+                    if !pt.is_empty() && !pt.starts_with('_') {
+                        edges.push(pt.as_str());
+                    }
+                }
+            }
+        }
+        match &node.chain_proxy {
+            Some(ChainProxy::Preproxy { node_id }) | Some(ChainProxy::Landing { node_id }) => {
+                if !node_id.is_empty() {
+                    edges.push(node_id.as_str());
+                }
+            }
+            _ => {}
+        }
+        edges
+    }
+
+    // Frame: (node_id, outgoing_edges, next_edge_index)
+    let mut stack: Vec<(&str, Vec<&str>, usize)> = Vec::new();
+    let mut path: Vec<&str> = Vec::new();
+
+    for start in nodes {
+        let start_id = start.id.as_str();
+        if color.get(start_id).copied() != Some(Color::Unvisited) {
+            continue;
+        }
+        color.insert(start_id, Color::Visiting);
+        path.push(start_id);
+        stack.push((start_id, collect_edges(start), 0));
+
+        while let Some((cur_id, edges, idx)) = stack.last_mut() {
+            if *idx >= edges.len() {
+                let done_id = *cur_id;
+                stack.pop();
+                path.pop();
+                color.insert(done_id, Color::Visited);
+                continue;
+            }
+            let next_id = edges[*idx];
+            *idx += 1;
+
+            match color.get(next_id).copied() {
+                Some(Color::Visiting) => {
+                    let pos = path.iter().position(|&x| x == next_id).unwrap_or(0);
+                    let mut cycle: Vec<&str> = path[pos..].to_vec();
+                    cycle.push(next_id);
+                    return Err(format!(
+                        "node reference cycle detected: {}",
+                        cycle.join(" -> ")
+                    ));
+                }
+                Some(Color::Visited) | None => {
+                    // Either already verified acyclic or external/missing ID (checked separately)
+                    continue;
+                }
+                Some(Color::Unvisited) => {
+                    if let Some(next_node) = by_id.get(next_id) {
+                        color.insert(next_id, Color::Visiting);
+                        path.push(next_id);
+                        stack.push((next_id, collect_edges(next_node), 0));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Find every active reference to `target_id` across global config, nodes (shunt/urltest/chain),
+/// ACLs, and Socks services so deleting a referenced node can be blocked cleanly.
+pub fn find_node_references(snap: &crate::StoreSnapshot, target_id: &str) -> Vec<String> {
+    let mut refs = Vec::new();
+    if snap.config.node.as_deref() == Some(target_id) {
+        refs.push("config.node (active global node)".into());
+    }
+    for n in &snap.nodes {
+        if n.id == target_id {
+            continue;
+        }
+        if let Some(ref ut) = n.urltest {
+            if ut.nodes.iter().any(|m| m == target_id) {
+                refs.push(format!("urltest node '{}' ({})", n.id, n.remarks));
+            }
+        }
+        if let Some(ref sh) = n.shunt {
+            if sh.default_node == target_id {
+                refs.push(format!("shunt node '{}' default_node", n.id));
+            }
+            for (rid, rt) in &sh.rules {
+                if rt.target == target_id {
+                    refs.push(format!("shunt node '{}' rule '{rid}'", n.id));
+                }
+                if rt.proxy_tag.as_deref() == Some(target_id) {
+                    refs.push(format!("shunt node '{}' rule '{rid}' proxy_tag", n.id));
+                }
+            }
+        }
+        match &n.chain_proxy {
+            Some(ChainProxy::Preproxy { node_id }) if node_id == target_id => {
+                refs.push(format!("node '{}' preproxy", n.id));
+            }
+            Some(ChainProxy::Landing { node_id }) if node_id == target_id => {
+                refs.push(format!("node '{}' landing", n.id));
+            }
+            _ => {}
+        }
+    }
+    for a in &snap.acls {
+        if a.node.as_deref() == Some(target_id) {
+            refs.push(format!("acl '{}' ({})", a.id, a.remarks));
+        }
+    }
+    for s in &snap.socks {
+        if s.node == target_id {
+            refs.push(format!("socks '{}' (port {})", s.id, s.port));
+        }
+    }
+    refs
 }
