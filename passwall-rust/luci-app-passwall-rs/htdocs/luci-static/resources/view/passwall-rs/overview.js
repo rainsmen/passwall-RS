@@ -88,7 +88,14 @@ return view.extend({
 				if (!onlyId || onlyId === s.id) updateBadge(s.id, 'loading', _('Checking...'));
 			});
 			api.post('/api/v1/test/sites', onlyId ? { site: onlyId } : {}).then(function(r) {
-				var list = (r && r.results) || [];
+				if (!r || r.ok === false || (typeof r.error === 'string' && r.error.length > 0)) {
+					siteDefs.forEach(function(s) {
+						if (!onlyId || onlyId === s.id) updateBadge(s.id, 'fail', _('Failed'));
+					});
+					api.notify(ui, (r && api.translateMsg(r.error)) || _('Connectivity check failed'), 'danger');
+					return;
+				}
+				var list = r.results || [];
 				list.forEach(function(item) {
 					if (item.ok) {
 						var tip = _('HTTP RTT: %d ms | Handshake: %d ms (Click to re-test)').format(item.rtt_ms || 0, item.handshake_ms || 0);
@@ -127,12 +134,32 @@ return view.extend({
 
 		var connBar = E('div', { 'style': 'display:flex;gap:.65rem;flex-wrap:wrap;align-items:center;' }, siteBadges.concat([ checkAllSitesBtn ]));
 
-		var statusTable = E('table', { 'class': 'table' }, [
+		var renderStateBadge = function(st) {
+			var state = (st && st.state) ? String(st.state) : (st && st.running ? 'running' : 'stopped');
+			var coreSuffix = (st && st.active_core) ? (' (' + st.active_core + ')') : '';
+			if (st && st.network_cleanup_pending)
+				return E('span', { 'style': 'color:#dc3545;font-weight:bold;' }, _('Stopped (Network cleanup incomplete)'));
+			if (state === 'trial') {
+				var rem = (st && st.trial_remaining_secs != null) ? (' ' + st.trial_remaining_secs + 's') : '';
+				return E('span', { 'style': 'color:#17a2b8;font-weight:bold;' }, _('Trial') + rem + coreSuffix);
+			}
+			if (state === 'running')
+				return E('span', { 'style': 'color:#28a745;font-weight:bold;' }, _('Running') + coreSuffix);
+			if (state === 'degraded')
+				return E('span', { 'style': 'color:#e67e22;font-weight:bold;' }, _('Degraded') + coreSuffix);
+			if (state === 'recovering')
+				return E('span', { 'style': 'color:#e67e22;font-weight:bold;' }, _('Recovering') + coreSuffix);
+			if (state === 'starting')
+				return E('span', { 'style': 'color:#17a2b8;font-weight:bold;' }, _('Starting...'));
+			if (state === 'failed')
+				return E('span', { 'style': 'color:#dc3545;font-weight:bold;' }, _('Failed'));
+			return E('span', { 'style': 'color:#dc3545;font-weight:bold;' }, _('Stopped'));
+		};
+
+		var statusRows = [
 			E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td left', 'width': '25%' }, _('Status')),
-				E('td', { 'class': 'td left' }, status.running
-					? E('span', { 'style': 'color:#28a745;font-weight:bold;' }, _('Running') + ' (' + (status.active_core || '') + ')')
-					: E('span', { 'style': 'color:#dc3545;font-weight:bold;' }, _('Stopped')))
+				E('td', { 'class': 'td left' }, renderStateBadge(status))
 			]),
 			E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td left' }, _('Connectivity Check')),
@@ -150,7 +177,29 @@ return view.extend({
 				E('td', { 'class': 'td left' }, _('Managed Processes')),
 				E('td', { 'class': 'td left' }, procsText)
 			])
-		]);
+		];
+		if (status.network_cleanup_pending) {
+			statusRows.push(E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td left' }, _('Network Cleanup Pending')),
+				E('td', { 'class': 'td left', 'style': 'color:#dc3545;font-weight:bold;word-break:break-word;' },
+					_('Processes stopped, but PassWall-RS nftables/policy routes could not be fully removed. Click Stop again to retry cleanup.'))
+			]));
+		}
+		if (status.using_fallback) {
+			statusRows.push(E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td left' }, _('Rollback Active')),
+				E('td', { 'class': 'td left', 'style': 'color:#e67e22;font-weight:bold;word-break:break-word;' },
+					_('Running last valid node: ') + (status.active_node || '-') +
+					' (' + _('Saved draft: ') + (status.configured_node || '-') + ')')
+			]));
+		}
+		if (status.last_error) {
+			statusRows.push(E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td left' }, _('Last Error')),
+				E('td', { 'class': 'td left', 'style': 'color:#dc3545;word-break:break-word;' }, api.translateMsg(status.last_error))
+			]));
+		}
+		var statusTable = E('table', { 'class': 'table' }, statusRows);
 
 		var nodeSel = E('select', { 'class': 'cbi-input-select', 'id': 'pw-node-sel' }, [
 			E('option', { 'value': '' }, _('-- Select Node --'))
@@ -284,8 +333,8 @@ return view.extend({
 			ui.showModal(label, [ E('p', { 'class': 'spinning' }, _('Executing...')) ]);
 			return api.post(endpoint, {}).then(function(res) {
 				ui.hideModal();
-				if (res && res.error) {
-					api.notify(ui, api.translateMsg(res.error), 'danger');
+				if (res && (res.ok === false || res.error)) {
+					api.notify(ui, api.translateMsg(res.error || 'Operation failed'), 'danger');
 				} else {
 					window.location.reload();
 				}
@@ -315,30 +364,97 @@ return view.extend({
 			cfg.proxy.tcp_proxy_mode = tcpModeSel.value;
 			cfg.proxy.udp_proxy_mode = udpModeSel.value;
 			return api.put('/api/v1/config', cfg).then(function(res) {
-				if (res && res.error) {
-					api.notify(ui, api.translateMsg(res.error), 'danger');
-				} else {
-					api.notify(ui, _('Configuration saved.'), 'info');
+				if (res && res._rev) cfg._rev = res._rev;
+				if (res && (res.ok === false || res.error)) {
+					var msg = api.translateMsg(res.error || 'Failed to save configuration');
+					api.notify(ui, msg, 'danger');
+					return Promise.reject(new Error(msg));
 				}
+				api.notify(ui, _('Configuration saved.'), 'info');
+				return res;
 			}).catch(function(err) {
 				api.notify(ui, api.errText(err), 'danger');
+				return Promise.reject(err);
 			});
 		}
 
 		var actions = E('div', { 'style': 'display:flex;gap:.5rem;flex-wrap:wrap;margin:1rem 0;' }, [
-			E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': function() { saveConfig().then(function() { return doAction('/api/v1/service/start', _('Starting...')); }); } }, _('Save & Start')),
-			E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': function() { saveConfig(); } }, _('Save Only')),
+			E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': function() { saveConfig().then(function() { return doAction('/api/v1/service/start', _('Starting...')); }).catch(function() {}); } }, _('Save & Start')),
+			E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': function() { saveConfig().catch(function() {}); } }, _('Save Only')),
 			E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': function() { return doAction('/api/v1/service/reload', _('Reloading...')); } }, _('Reload')),
 			E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() { return doAction('/api/v1/service/stop', _('Stopping...')); } }, _('Stop')),
 			E('button', { 'class': 'btn cbi-button cbi-button-neutral', 'click': function() {
-				return api.post('/api/v1/import-uci', { path: '/etc/config/passwall' }).then(function(res) {
-					if (res && res.ok) {
-						api.notify(ui, _('Imported %d nodes and %d shunt rules from /etc/config/passwall.').format(res.nodes || 0, res.shunt_rules || 0), 'info');
-						window.location.reload();
-					} else {
-						api.notify(ui, (res && api.translateMsg(res.error)) || _('Import failed'), 'danger');
+				var uciPath = '/etc/config/passwall';
+				ui.showModal(_('Analyzing UCI Config...'), [ E('p', { 'class': 'spinning' }, _('Checking /etc/config/passwall...')) ]);
+				return api.post('/api/v1/import-uci', { path: uciPath, dry_run: true }).then(function(preview) {
+					ui.hideModal();
+					if (!preview || preview.ok === false || preview.error) {
+						api.notify(ui, (preview && api.translateMsg(preview.error)) || _('Import preview failed'), 'danger');
+						return;
 					}
+					var pm = preview.preview_merge || {};
+					var pr = preview.preview_replace || {};
+					var rep = preview.report || {};
+					var fmtDiff = function(d) {
+						d = d || {};
+						return '+' + (d.added || 0) + ' / ~' + (d.updated || 0) + ' / -' + (d.removed || 0);
+					};
+					var runImport = function(selectedMode) {
+						ui.showModal(_('Importing...'), [ E('p', { 'class': 'spinning' }, _('Applying UCI configuration (auto-backup enabled)...')) ]);
+						api.post('/api/v1/import-uci', { path: uciPath, mode: selectedMode }).then(function(res) {
+							ui.hideModal();
+							if (res && res.ok) {
+								api.notify(ui, _('Imported (%s) %d nodes and %d shunt rules from /etc/config/passwall.').format(selectedMode, res.nodes || 0, res.shunt_rules || 0), 'info');
+								window.location.reload();
+							} else {
+								api.notify(ui, (res && api.translateMsg(res.error)) || _('Import failed'), 'danger');
+							}
+						}).catch(function(err) {
+							ui.hideModal();
+							api.notify(ui, api.errText(err), 'danger');
+						});
+					};
+
+					var bodyItems = [
+						E('p', {}, _('Source: %s (Nodes: %d, Shunt Rules: %d, ACLs: %d, Socks: %d, Subscriptions: %d)').format(
+							uciPath, rep.nodes || 0, rep.shunt_rules || 0, rep.acls || 0, rep.socks || 0, rep.subscriptions || 0
+						)),
+						E('table', { 'class': 'table' }, [
+							E('tr', { 'class': 'tr table-titles' }, [
+								E('th', { 'class': 'th' }, _('Mode')),
+								E('th', { 'class': 'th' }, _('Nodes (+/~/-)')),
+								E('th', { 'class': 'th' }, _('Shunt (+/~/-)')),
+								E('th', { 'class': 'th' }, _('ACLs (+/~/-)')),
+								E('th', { 'class': 'th' }, _('Subs (+/~/-)'))
+							]),
+							E('tr', { 'class': 'tr' }, [
+								E('td', { 'class': 'td' }, E('strong', {}, _('Merge (Recommended)'))),
+								E('td', { 'class': 'td' }, fmtDiff(pm.nodes)),
+								E('td', { 'class': 'td' }, fmtDiff(pm.shunt_rules)),
+								E('td', { 'class': 'td' }, fmtDiff(pm.acls)),
+								E('td', { 'class': 'td' }, fmtDiff(pm.subscriptions))
+							]),
+							E('tr', { 'class': 'tr' }, [
+								E('td', { 'class': 'td', 'style': 'color:#dc3545;' }, E('strong', {}, _('Replace (Overwrite)'))),
+								E('td', { 'class': 'td' }, fmtDiff(pr.nodes)),
+								E('td', { 'class': 'td' }, fmtDiff(pr.shunt_rules)),
+								E('td', { 'class': 'td' }, fmtDiff(pr.acls)),
+								E('td', { 'class': 'td' }, fmtDiff(pr.subscriptions))
+							])
+						]),
+						E('p', { 'style': 'font-size:12px;opacity:.8;' }, _('A full backup will be created automatically before importing. Merge keeps existing items and overwrites same-ID entries; Replace overwrites the entire configuration.'))
+					];
+					if (rep.invalid_refs && rep.invalid_refs.length > 0) {
+						bodyItems.push(E('p', { 'style': 'color:#e67e22;font-size:12px;' }, _('Warnings: ') + rep.invalid_refs.join(' | ')));
+					}
+					bodyItems.push(E('div', { 'class': 'right', 'style': 'display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem;' }, [
+						E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
+						E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': function() { runImport('merge'); } }, _('Merge Import')),
+						E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() { runImport('replace'); } }, _('Replace All'))
+					]));
+					ui.showModal(_('Import from PassWall UCI'), bodyItems);
 				}).catch(function(err) {
+					ui.hideModal();
 					api.notify(ui, api.errText(err), 'danger');
 				});
 			} }, _('Import from PassWall UCI'))

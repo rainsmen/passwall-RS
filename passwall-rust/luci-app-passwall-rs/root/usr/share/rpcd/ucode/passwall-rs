@@ -9,7 +9,7 @@ function shell_quote(s) {
 function call_api(method, path, body) {
 	let m = method || 'GET';
 	let p = path || '/api/v1/status';
-	if (!match(m, /^(GET|POST|PUT|DELETE)$/) || !match(p, /^\/api\/v1\/[a-zA-Z0-9_\/-]+$/)) {
+	if (!match(m, /^(GET|POST|PUT|DELETE)$/) || !match(p, /^\/api\/v1\/[a-zA-Z0-9_.%\/-]+(\?[a-zA-Z0-9_=&-]+)?$/) || index(p, '..') >= 0) {
 		return { error: 'invalid method or path' };
 	}
 	let cmd = '/usr/bin/passwall-rs api ' + shell_quote(m) + ' ' + shell_quote(p);
@@ -37,6 +37,12 @@ function call_api(method, path, body) {
 
 return {
 	'luci.passwall-rs': {
+		read: {
+			args: { path: '/api/v1/status' },
+			call: function(req) {
+				return call_api('GET', req.args.path, '');
+			}
+		},
 		api: {
 			args: { method: 'GET', path: '/api/v1/status', body: '' },
 			call: function(req) {

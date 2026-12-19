@@ -15,10 +15,16 @@ return view.extend({
 			E('h2', {}, _('Runtime Logs')),
 			E('div', { 'style': 'display:flex;gap:.5rem;margin-bottom:1rem;' }, [
 				E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': function() {
-					api.get('/api/v1/logs').then(function(r) { pre.textContent = (r && r.logs) || _('No logs yet.'); });
+					api.get('/api/v1/logs').then(function(r) {
+						pre.textContent = (r && r.logs) || _('No logs yet.');
+					}).catch(function(err) {
+						pre.textContent = _('Failed to load logs: ') + api.errText(err);
+					});
 				} }, _('Refresh')),
 				E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() {
-					api.del('/api/v1/logs').then(function() { pre.textContent = _('No logs yet.'); });
+					api.del('/api/v1/logs').then(function() {
+						pre.textContent = _('No logs yet.');
+					}).catch(function() {});
 				} }, _('Clear Logs'))
 			]),
 			E('div', { 'class': 'cbi-section' }, [ pre ])

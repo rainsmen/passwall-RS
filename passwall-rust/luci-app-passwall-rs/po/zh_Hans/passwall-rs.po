@@ -453,6 +453,33 @@ msgstr "域名列表（每行一条，支持 geosite:标签）"
 msgid "IP List (one per line, supports geoip:tag / CIDR)"
 msgstr "IP 列表（每行一条，支持 geoip:标签 / CIDR 网段）"
 
+msgid "Use Proxy for Updates"
+msgstr "通过代理更新"
+
+msgid "Accelerate component downloads via local proxy when running"
+msgstr "代理运行时通过本地代理节点加速下载组件"
+
+msgid "Accelerate rule/component downloads via local proxy when running"
+msgstr "代理运行时通过本地代理节点加速下载规则与组件"
+
+msgid "Trial"
+msgstr "试运行中"
+
+msgid "Stopped (Network cleanup incomplete)"
+msgstr "已停止（网络清理未完成）"
+
+msgid "Network Cleanup Pending"
+msgstr "待清理网络残留"
+
+msgid "Rollback Active"
+msgstr "已回滚运行"
+
+msgid "Merge Import"
+msgstr "合并导入"
+
+msgid "Replace All"
+msgstr "全量覆盖"
+
 msgid "Shunt rules define domain/IP groups (e.g. OpenAI, Netflix, Direct, AD) used by Shunt nodes for fine-grained routing. Basic Bypass China mode works automatically via Overview without adding shunt rules."
 msgstr "分流规则用于定义细分域名/IP 分组（如 OpenAI、Netflix、广告拦截等），供分流节点（_shunt）做精细路由；日常「绕过中国大陆」只需在概览页设置即可自动生效，无需额外在此添加。"
 

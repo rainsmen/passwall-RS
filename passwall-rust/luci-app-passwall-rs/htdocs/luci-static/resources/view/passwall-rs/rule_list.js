@@ -66,6 +66,7 @@ return view.extend({
 
 		function collectRuleLists() {
 			var out = {};
+			if (ruleLists._rev) out._rev = ruleLists._rev;
 			listTabs.forEach(function(t) { out[t.key] = listAreas[t.key].value; });
 			return out;
 		}
@@ -73,6 +74,7 @@ return view.extend({
 		var actions = E('div', { 'style': 'display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem;' }, [
 			E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': function() {
 				api.put('/api/v1/rule-lists', collectRuleLists()).then(function(r) {
+					if (r && r._rev) ruleLists._rev = r._rev;
 					if (r && r.error) api.notify(ui, api.translateMsg(r.error), 'danger');
 					else api.notify(ui, _('Manual rule lists saved.'), 'info');
 				}).catch(function(err) {
@@ -81,11 +83,12 @@ return view.extend({
 			} }, _('Save Rule Lists')),
 			E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': function() {
 				ui.showModal(_('Reloading...'), [ E('p', { 'class': 'spinning' }, _('Executing...')) ]);
-				api.put('/api/v1/rule-lists', collectRuleLists()).then(function() {
+				api.put('/api/v1/rule-lists', collectRuleLists()).then(function(r) {
+					if (r && r._rev) ruleLists._rev = r._rev;
 					return api.post('/api/v1/service/reload', {});
 				}).then(function(r) {
 					ui.hideModal();
-					if (r && r.error) api.notify(ui, api.translateMsg(r.error), 'danger');
+					if (r && (r.ok === false || r.error)) api.notify(ui, api.translateMsg(r.error || 'Reload failed'), 'danger');
 					else api.notify(ui, _('Rule lists saved and reloaded.'), 'info');
 				}).catch(function(err) {
 					ui.hideModal();

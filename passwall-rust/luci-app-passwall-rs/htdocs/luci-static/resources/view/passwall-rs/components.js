@@ -14,7 +14,31 @@ return view.extend({
 	render: function(data) {
 		var comps = api.asList(data[0]);
 		var cfg = data[1] || {};
+		cfg.apps = cfg.apps || {};
 		var tachyonInfo = comps.find(function(c) { return c.name === 'tachyon'; }) || {};
+
+		var variantOpts = [
+			E('option', { 'value': 'light', 'selected': cfg.apps.tachyon_variant === 'light' ? 'selected' : null }, _('Light (Router slim build)')),
+			E('option', { 'value': 'standard', 'selected': cfg.apps.tachyon_variant === 'standard' ? 'selected' : null }, _('Standard (Full build)'))
+		];
+		if (tachyonInfo.supports_perf) {
+			variantOpts.push(E('option', { 'value': 'perf', 'selected': cfg.apps.tachyon_variant === 'perf' ? 'selected' : null }, _('Perf (High-performance build)')));
+		}
+		var variantSel = E('select', { 'class': 'cbi-input-select' }, variantOpts);
+		var betaCb = E('input', { 'type': 'checkbox', 'checked': cfg.apps.tachyon_prerelease ? 'checked' : null });
+		var useProxyCb = E('input', { 'type': 'checkbox', 'checked': cfg.apps.use_proxy_for_updates !== false ? 'checked' : null });
+		var ghProxyCtl = api.buildGhProxyControl(cfg.apps.gh_proxy_url);
+
+		function syncComponentSettings() {
+			cfg.apps.tachyon_variant = variantSel.value;
+			cfg.apps.tachyon_prerelease = betaCb.checked;
+			cfg.apps.use_proxy_for_updates = useProxyCb.checked;
+			cfg.apps.gh_proxy_url = ghProxyCtl.getValue();
+			return api.put('/api/v1/config', cfg).then(function(res) {
+				if (res && res._rev) cfg._rev = res._rev;
+				return res;
+			});
+		}
 
 		var colgroup = E('colgroup', {}, [
 			E('col', { 'style': 'width:14%;' }),
@@ -43,7 +67,9 @@ return view.extend({
 					E('div', { 'style': 'display:flex;align-items:center;justify-content:flex-start;gap:6px;flex-wrap:wrap;width:100%;' }, [
 						E('button', { 'class': 'btn cbi-button cbi-button-action', 'style': 'flex-shrink:0;', 'click': function() {
 							infoSpan.textContent = _('Checking...');
-							api.post('/api/v1/components/check', { component: c.name }).then(function(r) {
+							syncComponentSettings().then(function() {
+								return api.post('/api/v1/components/check', { component: c.name });
+							}).then(function(r) {
 								if (r && r.ok && r.data) {
 									infoSpan.textContent = r.data.remote_version + (r.data.has_update ? (' (' + _('Update available') + ')') : (' (' + _('Latest') + ')'));
 								} else {
@@ -55,7 +81,9 @@ return view.extend({
 						} }, _('Check')),
 						E('button', { 'class': 'btn cbi-button cbi-button-apply', 'style': 'flex-shrink:0;', 'click': function() {
 							ui.showModal(_('Updating %s').format(c.name), [ E('p', { 'class': 'spinning' }, _('Downloading and verifying SHA256...')) ]);
-							api.post('/api/v1/components/update', { component: c.name }).then(function(r) {
+							syncComponentSettings().then(function() {
+								return api.post('/api/v1/components/update', { component: c.name });
+							}).then(function(r) {
 								ui.hideModal();
 								if (r && r.ok) window.location.reload();
 								else api.notify(ui, (r && api.translateMsg(r.error)) || _('Update failed'), 'danger');
@@ -69,17 +97,6 @@ return view.extend({
 				])
 			]));
 		});
-
-		var variantOpts = [
-			E('option', { 'value': 'light', 'selected': cfg.apps && cfg.apps.tachyon_variant === 'light' ? 'selected' : null }, _('Light (Router slim build)')),
-			E('option', { 'value': 'standard', 'selected': cfg.apps && cfg.apps.tachyon_variant === 'standard' ? 'selected' : null }, _('Standard (Full build)'))
-		];
-		if (tachyonInfo.supports_perf) {
-			variantOpts.push(E('option', { 'value': 'perf', 'selected': cfg.apps && cfg.apps.tachyon_variant === 'perf' ? 'selected' : null }, _('Perf (High-performance build)')));
-		}
-		var variantSel = E('select', { 'class': 'cbi-input-select' }, variantOpts);
-		var betaCb = E('input', { 'type': 'checkbox', 'checked': cfg.apps && cfg.apps.tachyon_prerelease ? 'checked' : null });
-		var ghProxyCtl = api.buildGhProxyControl(cfg.apps && cfg.apps.gh_proxy_url);
 
 		var helpBtn = E('a', {
 			'href': 'javascript:void(0)',
@@ -97,15 +114,20 @@ return view.extend({
 		var settingsTable = E('table', { 'class': 'table' }, [
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '25%' }, [ _('Tachyon Build Variant'), helpBtn ]), E('td', { 'class': 'td left' }, variantSel) ]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Tachyon Include Pre-release (Beta)')), E('td', { 'class': 'td left' }, betaCb) ]),
+			E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td left' }, _('Use Proxy for Updates')),
+				E('td', { 'class': 'td left' }, [
+					E('label', { 'style': 'display:inline-flex;align-items:center;gap:6px;cursor:pointer;' }, [
+						useProxyCb,
+						E('span', {}, _('Accelerate component downloads via local proxy when running'))
+					])
+				])
+			]),
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('GitHub Proxy')), E('td', { 'class': 'td left' }, ghProxyCtl.el) ])
 		]);
 
 		var saveBtn = E('button', { 'class': 'btn cbi-button cbi-button-apply', 'style': 'margin-top:.75rem;', 'click': function() {
-			cfg.apps = cfg.apps || {};
-			cfg.apps.tachyon_variant = variantSel.value;
-			cfg.apps.tachyon_prerelease = betaCb.checked;
-			cfg.apps.gh_proxy_url = ghProxyCtl.getValue();
-			api.put('/api/v1/config', cfg).then(function() {
+			syncComponentSettings().then(function() {
 				api.notify(ui, _('Component settings saved.'), 'info');
 			}).catch(function(err) {
 				api.notify(ui, api.errText(err), 'danger');

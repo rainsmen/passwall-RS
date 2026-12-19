@@ -3,12 +3,12 @@
 		"description": "Grant access to PassWall Rust management API",
 		"read": {
 			"ubus": {
-				"luci.passwall-rs": [ "api" ]
+				"luci.passwall-rs": [ "read" ]
 			}
 		},
 		"write": {
 			"ubus": {
-				"luci.passwall-rs": [ "api" ]
+				"luci.passwall-rs": [ "read", "api" ]
 			}
 		}
 	}

@@ -458,8 +458,11 @@ return view.extend({
 					} }, _('Edit')),
 					E('button', { 'class': 'btn cbi-button cbi-button-apply', 'style': 'margin-right:4px;', 'click': function() {
 						cfg.node = n.id;
-						api.put('/api/v1/config', cfg).then(function() { return api.post('/api/v1/service/reload', {}); }).then(function(r) {
-							if (r && r.error) api.notify(ui, api.translateMsg(r.error), 'danger');
+						api.put('/api/v1/config', cfg).then(function(res) {
+							if (res && res._rev) cfg._rev = res._rev;
+							return api.post('/api/v1/service/reload', {});
+						}).then(function(r) {
+							if (r && (r.ok === false || r.error)) api.notify(ui, api.translateMsg(r.error || 'Reload failed'), 'danger');
 							else window.location.reload();
 						}).catch(function(err) {
 							api.notify(ui, api.errText(err), 'danger');
@@ -502,7 +505,12 @@ return view.extend({
 		var pingAllBtn = E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': function() {
 			Object.keys(pingCells).forEach(function(k) { pingCells[k].textContent = '...'; });
 			api.post('/api/v1/test/ping', {}).then(function(r) {
-				(r && r.results || []).forEach(function(item) {
+				if (!r || r.ok === false || (typeof r.error === 'string' && r.error.length > 0)) {
+					Object.keys(pingCells).forEach(function(k) { pingCells[k].textContent = _('Failed'); });
+					api.notify(ui, (r && api.translateMsg(r.error)) || _('Ping failed'), 'danger');
+					return;
+				}
+				(r.results || []).forEach(function(item) {
 					var cell = pingCells[item.node_id];
 					if (cell) {
 						if (item.ok) { cell.textContent = ''; cell.appendChild(fmtRttSpan(item.rtt_ms)); }
@@ -510,6 +518,7 @@ return view.extend({
 					}
 				});
 			}).catch(function(err) {
+				Object.keys(pingCells).forEach(function(k) { pingCells[k].textContent = _('Failed'); });
 				api.notify(ui, api.errText(err), 'danger');
 			});
 		} }, _('TCP Ping All'));

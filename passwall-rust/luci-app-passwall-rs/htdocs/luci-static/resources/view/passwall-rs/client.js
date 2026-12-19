@@ -2,6 +2,12 @@
 'require baseclass';
 'require rpc';
 
+var callReadRaw = rpc.declare({
+	object: 'luci.passwall-rs',
+	method: 'read',
+	params: [ 'path' ]
+});
+
 var callRaw = rpc.declare({
 	object: 'luci.passwall-rs',
 	method: 'api',
@@ -28,21 +34,45 @@ return baseclass.extend({
 	asList: function(res) {
 		if (Array.isArray(res)) return res;
 		if (res && Array.isArray(res.items)) return res.items;
-		return [];
+		throw new Error((res && res.error) || 'Invalid list response from daemon');
 	},
 	call: function(method, path, body) {
 		var payload = (body === undefined || body === null) ? '' :
 			(typeof body === 'string' ? body : JSON.stringify(body));
 		return callRaw(method, path, payload).then(function(res) {
-			if (res && Array.isArray(res.items) && Object.keys(res).length === 1)
+			if (res === null || res === undefined || typeof res !== 'object')
+				return Promise.reject(new Error('Invalid or empty response from daemon'));
+			if (Array.isArray(res.items) && Object.keys(res).length === 1)
 				return res.items;
 			return res;
 		});
 	},
-	get: function(path) { return this.call('GET', path, ''); },
+	get: function(path) {
+		return callReadRaw(path).then(function(res) {
+			if (res === null || res === undefined || typeof res !== 'object')
+				return Promise.reject(new Error('Invalid or empty response from daemon'));
+			if (Array.isArray(res.items) && Object.keys(res).length === 1)
+				return res.items;
+			if (!Array.isArray(res) && (res.ok === false || (typeof res.error === 'string' && res.error.length > 0)))
+				return Promise.reject(new Error(res.error || 'Failed to load data'));
+			return res;
+		});
+	},
 	post: function(path, body) { return this.call('POST', path, body); },
-	put: function(path, body) { return this.call('PUT', path, body); },
-	del: function(path) { return this.call('DELETE', path, ''); },
+	put: function(path, body) {
+		return this.call('PUT', path, body).then(function(res) {
+			if (res && (res.ok === false || res.error))
+				return Promise.reject(new Error(res.error || 'Save failed'));
+			return res;
+		});
+	},
+	del: function(path) {
+		return this.call('DELETE', path, '').then(function(res) {
+			if (res && (res.ok === false || res.error))
+				return Promise.reject(new Error(res.error || 'Delete failed'));
+			return res;
+		});
+	},
 	translateMsg: function(msg) {
 		if (!msg) return '';
 		return String(msg).split(' | ').map(function(part) {

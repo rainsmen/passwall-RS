@@ -40,10 +40,11 @@ return view.extend({
 
 		function saveAll(reloadAfter) {
 			cfg.acl_enable = enableCb.checked;
-			var p = Promise.all([
-				api.put('/api/v1/config', cfg),
-				api.put('/api/v1/acls', acls)
-			]);
+			// Save version-checked config first so a 409 conflict never half-commits acls.json
+			var p = api.put('/api/v1/config', cfg).then(function(res) {
+				if (res && res._rev) cfg._rev = res._rev;
+				return api.put('/api/v1/acls', acls);
+			});
 			if (!reloadAfter) {
 				return p.then(function() {
 					api.notify(ui, _('Access control settings saved.'), 'info');
@@ -172,8 +173,13 @@ return view.extend({
 				'type': 'checkbox',
 				'checked': r.enabled ? 'checked' : null,
 				'change': function() {
+					var prev = r.enabled;
 					r.enabled = rowCb.checked;
-					api.put('/api/v1/acls', acls);
+					api.put('/api/v1/acls', acls).catch(function(err) {
+						r.enabled = prev;
+						rowCb.checked = prev;
+						api.notify(ui, api.errText(err), 'danger');
+					});
 				}
 			});
 			var badgeColor = r.mode === 'disable' ? '#6c757d' : (r.mode === 'global' ? '#d9822b' : '#28a745');

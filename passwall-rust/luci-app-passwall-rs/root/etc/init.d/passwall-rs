@@ -20,8 +20,15 @@ start_service() {
 
 reload_service() {
 	if [ -S "$SOCKET" ]; then
-		"$PROG" --socket "$SOCKET" reload >/dev/null 2>&1 || restart
-	else
-		restart
+		"$PROG" --socket "$SOCKET" reload >/dev/null 2>&1
+		local rc=$?
+		if [ "$rc" -eq 0 ]; then
+			return 0
+		elif [ "$rc" -eq 2 ]; then
+			# Pre-flight rejection or automatic rollback kept the previous service running;
+			# do NOT trigger a disruptive restart.
+			return 2
+		fi
 	fi
+	restart
 }

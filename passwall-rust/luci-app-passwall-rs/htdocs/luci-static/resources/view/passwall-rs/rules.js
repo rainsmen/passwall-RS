@@ -22,26 +22,41 @@ return view.extend({
 		cfg.rules = cfg.rules || {};
 
 		var ghProxyCtl = api.buildGhProxyControl(cfg.apps.gh_proxy_url);
+		var useProxyCb = E('input', { 'type': 'checkbox', 'checked': cfg.apps.use_proxy_for_updates !== false ? 'checked' : null });
 
-		var gfwUrlIn = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%;', 'value': (cfg.rules.gfwlist_url || [])[0] || '' });
-		var chnRouteIn = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%;', 'value': (cfg.rules.chnroute_url || [])[0] || '' });
-		var chnRoute6In = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%;', 'value': (cfg.rules.chnroute6_url || [])[0] || '' });
-		var chnListIn = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%;', 'value': (cfg.rules.chnlist_url || [])[0] || '' });
+		var urlTaStyle = 'width:100%;height:7.8em;min-height:7.8em;max-height:7.8em;line-height:1.45;overflow-y:auto;resize:vertical;font-family:monospace;font-size:12px;';
+		var gfwUrlIn = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 5, 'style': urlTaStyle }, (cfg.rules.gfwlist_url || []).join('\n'));
+		var chnRouteIn = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 5, 'style': urlTaStyle }, (cfg.rules.chnroute_url || []).join('\n'));
+		var chnRoute6In = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 5, 'style': urlTaStyle }, (cfg.rules.chnroute6_url || []).join('\n'));
+		var chnListIn = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 5, 'style': urlTaStyle }, (cfg.rules.chnlist_url || []).join('\n'));
 		var geoipIn = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%;', 'value': cfg.rules.geoip_url || '' });
 		var geositeIn = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%;', 'value': cfg.rules.geosite_url || '' });
 
 		function saveRuleSettings() {
 			cfg.apps.gh_proxy_url = ghProxyCtl.getValue();
-			cfg.rules.gfwlist_url = gfwUrlIn.value.trim() ? [ gfwUrlIn.value.trim() ] : [];
-			cfg.rules.chnroute_url = chnRouteIn.value.trim() ? [ chnRouteIn.value.trim() ] : [];
-			cfg.rules.chnroute6_url = chnRoute6In.value.trim() ? [ chnRoute6In.value.trim() ] : [];
-			cfg.rules.chnlist_url = chnListIn.value.trim() ? [ chnListIn.value.trim() ] : [];
+			cfg.apps.use_proxy_for_updates = useProxyCb.checked;
+			cfg.rules.gfwlist_url = splitLines(gfwUrlIn.value);
+			cfg.rules.chnroute_url = splitLines(chnRouteIn.value);
+			cfg.rules.chnroute6_url = splitLines(chnRoute6In.value);
+			cfg.rules.chnlist_url = splitLines(chnListIn.value);
 			cfg.rules.geoip_url = geoipIn.value.trim();
 			cfg.rules.geosite_url = geositeIn.value.trim();
-			return api.put('/api/v1/config', cfg);
+			return api.put('/api/v1/config', cfg).then(function(res) {
+				if (res && res._rev) cfg._rev = res._rev;
+				return res;
+			});
 		}
 
 		var mirrorTable = E('table', { 'class': 'table' }, [
+			E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td left', 'width': '25%' }, _('Use Proxy for Updates')),
+				E('td', { 'class': 'td left' }, [
+					E('label', { 'style': 'display:inline-flex;align-items:center;gap:6px;cursor:pointer;' }, [
+						useProxyCb,
+						E('span', {}, _('Accelerate rule/component downloads via local proxy when running'))
+					])
+				])
+			]),
 			E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td left', 'width': '25%' }, _('GitHub Proxy')),
 				E('td', { 'class': 'td left' }, [

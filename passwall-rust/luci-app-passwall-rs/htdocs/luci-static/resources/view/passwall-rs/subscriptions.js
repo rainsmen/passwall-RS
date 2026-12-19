@@ -19,6 +19,48 @@ return view.extend({
 			])
 		];
 
+		var showSyncResult = function(r) {
+			if (!r) {
+				api.notify(ui, _('Subscription sync failed.'), 'danger');
+				return;
+			}
+			var staleCnt = r.stale_count || 0;
+			var okCnt = r.succeeded_count || 0;
+			var unchCnt = r.unchanged_count || 0;
+			var failCnt = r.failed_count != null ? r.failed_count : (r.failed || 0);
+			var staleDetails = (r.results || []).filter(function(item) {
+				return item && item.status === 'stale';
+			}).map(function(item) {
+				return (item.remark || item.id) + ': ' + api.translateMsg(item.error || 'stale');
+			});
+
+			if (r.ok === false || (typeof r.error === 'string' && r.error.length > 0)) {
+				var msg = r.error ? api.translateMsg(r.error) : _('Subscription sync failed.');
+				if (failCnt === 0 && staleCnt > 0) {
+					api.notify(ui, _('Sync skipped (%d stale): ').format(staleCnt) + msg, 'warning');
+				} else if (r.synced_nodes > 0) {
+					api.notify(ui, _('Synced %d nodes, with errors: ').format(r.synced_nodes) + msg, 'danger');
+				} else {
+					api.notify(ui, msg, 'danger');
+				}
+				return;
+			}
+
+			if (staleCnt > 0) {
+				api.notify(
+					ui,
+					_('Synced %d nodes (%d updated, %d unchanged, %d skipped as stale): ').format(
+						r.synced_nodes || 0, okCnt, unchCnt, staleCnt
+					) + staleDetails.join(' | '),
+					'warning'
+				);
+			} else if (okCnt === 0 && unchCnt > 0) {
+				api.notify(ui, _('Subscriptions up to date (%d nodes unchanged).').format(r.synced_nodes || 0), 'info');
+			} else {
+				api.notify(ui, _('Synced %d nodes.').format(r.synced_nodes || 0), 'info');
+			}
+		};
+
 		subs.forEach(function(s, idx) {
 			rows.push(E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td' }, s.remark || s.id),
@@ -28,7 +70,7 @@ return view.extend({
 						ui.showModal(_('Syncing...'), [ E('p', { 'class': 'spinning' }, _('Fetching subscription...')) ]);
 						api.post('/api/v1/subscriptions/sync', { id: s.id }).then(function(r) {
 							ui.hideModal();
-							api.notify(ui, _('Synced %d nodes.').format((r && r.synced_nodes) || 0), 'info');
+							showSyncResult(r);
 						}).catch(function(err) {
 							ui.hideModal();
 							api.notify(ui, api.errText(err), 'danger');
@@ -68,7 +110,7 @@ return view.extend({
 			ui.showModal(_('Syncing All...'), [ E('p', { 'class': 'spinning' }, _('Fetching subscriptions...')) ]);
 			api.post('/api/v1/subscriptions/sync', {}).then(function(r) {
 				ui.hideModal();
-				api.notify(ui, _('Synced %d nodes.').format((r && r.synced_nodes) || 0), 'info');
+				showSyncResult(r);
 			}).catch(function(err) {
 				ui.hideModal();
 				api.notify(ui, api.errText(err), 'danger');
