@@ -165,7 +165,6 @@ pub async fn url_test_node(snap: &StoreSnapshot, node_id: &str, probe_url: &str)
         .args([
             "-I",
             "-s",
-            "-k",
             "-o",
             "/dev/null",
             "-A",

@@ -41,17 +41,22 @@ impl InstalledCores {
 
 /// Parse a raw subscription payload (Base64 URI list, plain URI list, or Clash YAML proxies)
 /// into `Node` entries.
-pub fn parse_subscription_payload(
+pub const MAX_PARSED_NODES_PER_SUB: usize = 5000;
+
+/// Parse a raw subscription payload (Base64 / plain URI list / Clash YAML) into normalized `Node`s.
+/// Returns `Err` instead of silently truncating if the payload yields more than
+/// `MAX_PARSED_NODES_PER_SUB` nodes, so a truncated result can never wipe active tail nodes.
+pub fn parse_subscription_payload_bounded(
     raw: &str,
     group: &str,
     add_mode: u8,
     global_sub: &SubscribeGlobalConfig,
     sub: Option<&Subscription>,
     cores: &InstalledCores,
-) -> Vec<Node> {
+) -> Result<Vec<Node>, crate::SubError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let decoded = if trimmed.contains("://") || trimmed.starts_with("proxies:") || trimmed.contains("\nproxies:") {
@@ -65,32 +70,52 @@ pub fn parse_subscription_payload(
         // Lightweight Clash YAML `proxies:` block support
         for uri in extract_clash_proxies_to_uris(&decoded) {
             if let Some(n) = parse_single_uri(&uri, group, add_mode, global_sub, sub, cores) {
-                nodes.push(n);
+                if !is_filtered_out(&n.remarks, global_sub, sub) {
+                    if nodes.len() >= MAX_PARSED_NODES_PER_SUB {
+                        return Err(crate::SubError::Invalid(format!(
+                            "subscription exceeded maximum node limit ({MAX_PARSED_NODES_PER_SUB}); refusing to commit truncated node list"
+                        )));
+                    }
+                    nodes.push(n);
+                }
             }
         }
     } else {
-        for (idx, line) in decoded.lines().enumerate() {
+        for line in decoded.lines() {
             let line = line.trim();
             if line.is_empty() || !line.contains("://") {
                 continue;
             }
-            if let Some(mut n) = parse_single_uri(line, group, add_mode, global_sub, sub, cores) {
-                if n.id.is_empty() {
-                    n.id = make_node_id(group, idx, &n.address, n.port);
-                }
+            if let Some(n) = parse_single_uri(line, group, add_mode, global_sub, sub, cores) {
                 if !is_filtered_out(&n.remarks, global_sub, sub) {
+                    if nodes.len() >= MAX_PARSED_NODES_PER_SUB {
+                        return Err(crate::SubError::Invalid(format!(
+                            "subscription exceeded maximum node limit ({MAX_PARSED_NODES_PER_SUB}); refusing to commit truncated node list"
+                        )));
+                    }
                     nodes.push(n);
                 }
             }
         }
     }
 
-    for (idx, n) in nodes.iter_mut().enumerate() {
-        if n.id.is_empty() {
-            n.id = make_node_id(group, idx, &n.address, n.port);
-        }
-    }
-    nodes
+    let sub_id = sub.map(|s| s.id.clone()).filter(|id| !id.is_empty());
+    let scope = sub_id.as_deref().unwrap_or(group);
+    assign_stable_node_ids(&mut nodes, scope, sub_id.as_deref());
+    Ok(nodes)
+}
+
+/// Convenience wrapper for URI parsing (keeps existing tests/manual import compatible).
+pub fn parse_subscription_payload(
+    raw: &str,
+    group: &str,
+    add_mode: u8,
+    global_sub: &SubscribeGlobalConfig,
+    sub: Option<&Subscription>,
+    cores: &InstalledCores,
+) -> Vec<Node> {
+    parse_subscription_payload_bounded(raw, group, add_mode, global_sub, sub, cores)
+        .unwrap_or_default()
 }
 
 pub fn parse_single_uri(
@@ -1056,14 +1081,255 @@ fn non_empty_or(val: String, fallback: String) -> String {
     if val.trim().is_empty() { fallback } else { val }
 }
 
-fn make_node_id(group: &str, idx: usize, addr: &str, port: u16) -> String {
+/// Stable content-based identity fingerprint for a proxy node (independent of list order or remark).
+pub fn node_identity_key(node: &Node) -> String {
+    let mut parts: Vec<String> = Vec::with_capacity(16);
+    parts.push(format!("{:?}", node.protocol));
+    parts.push(node.address.trim().to_ascii_lowercase());
+    parts.push(node.port.to_string());
+    if let Some(ref v) = node.uuid {
+        parts.push(format!("u:{}", v.trim()));
+    }
+    if let Some(ref v) = node.username {
+        parts.push(format!("usr:{}", v.trim()));
+    }
+    if let Some(ref v) = node.password {
+        parts.push(format!("pw:{}", v.trim()));
+    }
+    if let Some(ref v) = node.method {
+        parts.push(format!("m:{}", v.trim().to_ascii_lowercase()));
+    }
+    if let Some(ref v) = node.flow {
+        parts.push(format!("f:{}", v.trim()));
+    }
+    if let Some(ref tls) = node.tls {
+        parts.push(format!(
+            "tls:{}:{}:{}",
+            if tls.enabled { 1 } else { 0 },
+            if tls.insecure { 1 } else { 0 },
+            if tls.disable_sni { 1 } else { 0 }
+        ));
+        if let Some(ref sni) = tls.server_name {
+            parts.push(format!("sni:{}", sni.trim().to_ascii_lowercase()));
+        }
+        if !tls.alpn.is_empty() {
+            parts.push(format!("alpn:{}", tls.alpn.join(",")));
+        }
+        if let Some(ref fp) = tls.fingerprint {
+            if !fp.trim().is_empty() {
+                parts.push(format!("fp:{}", fp.trim().to_ascii_lowercase()));
+            }
+        }
+        if let Some(ref r) = tls.reality {
+            parts.push(format!("pbk:{}", r.public_key.trim()));
+            if let Some(ref sid) = r.short_id {
+                parts.push(format!("sid:{}", sid.trim()));
+            }
+        }
+        if tls.ech.is_some() {
+            parts.push("ech:1".into());
+        }
+    } else {
+        parts.push("tls:0:0:0".into());
+    }
+    if let Some(ref tr) = node.transport {
+        match tr {
+            TransportConfig::Tcp { http_guise, host, path } => {
+                parts.push(format!("tr:tcp:{}:{}:{}", http_guise, host.join(","), path.join(",")));
+            }
+            TransportConfig::Http { host, path, .. } => {
+                parts.push(format!("tr:http:{}:{}", host.join(","), path.as_deref().unwrap_or("")));
+            }
+            TransportConfig::Ws { host, path, .. } => {
+                parts.push(format!("tr:ws:{}:{}", host.as_deref().unwrap_or(""), path.as_deref().unwrap_or("")));
+            }
+            TransportConfig::Httpupgrade { host, path } => {
+                parts.push(format!("tr:hu:{}:{}", host.as_deref().unwrap_or(""), path.as_deref().unwrap_or("")));
+            }
+            TransportConfig::Grpc { service_name, .. } => {
+                parts.push(format!("tr:grpc:{service_name}"));
+            }
+            TransportConfig::Quic => {
+                parts.push("tr:quic".into());
+            }
+            TransportConfig::Xhttp { host, path, mode, .. } => {
+                parts.push(format!(
+                    "tr:xhttp:{}:{}:{}",
+                    host.as_deref().unwrap_or(""),
+                    path.as_deref().unwrap_or(""),
+                    mode.as_deref().unwrap_or("")
+                ));
+            }
+        }
+    }
+    if let Some(ref hy2) = node.hysteria2 {
+        if let Some(ref obfs) = hy2.obfs_type {
+            parts.push(format!("hy2o:{obfs}:{}", hy2.obfs_password.as_deref().unwrap_or("")));
+        }
+    }
+    if let Some(ref wg) = node.wireguard {
+        parts.push(format!("wg:{}:{}", wg.private_key, wg.peer_public_key));
+    }
+    if let Some(ref mq) = node.masque {
+        if let Some(ref pk) = mq.private_key {
+            parts.push(format!("mq:{pk}"));
+        }
+        if let Some(ref uri) = mq.uri {
+            parts.push(format!("mqu:{uri}"));
+        }
+    }
+    parts.join("|")
+}
+
+fn make_stable_node_id(scope: &str, identity: &str, dup_index: usize) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
-    h.update(format!("{group}|{idx}|{addr}:{port}"));
+    h.update(scope.as_bytes());
+    h.update(b"|");
+    h.update(identity.as_bytes());
+    if dup_index > 0 {
+        h.update(format!("|#{dup_index}").as_bytes());
+    }
     let digest = h.finalize();
     let mut id = String::from("n_");
-    for b in &digest[..5] {
+    for b in &digest[..6] {
         id.push_str(&format!("{b:02x}"));
     }
     id
 }
+
+fn assign_stable_node_ids(nodes: &mut [Node], scope: &str, sub_id: Option<&str>) {
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for n in nodes.iter_mut() {
+        if let Some(sid) = sub_id {
+            n.sub_id = Some(sid.to_string());
+        }
+        if n.id.is_empty() {
+            let ident = node_identity_key(n);
+            let dup = seen.entry(ident.clone()).or_insert(0);
+            let idx = *dup;
+            *dup += 1;
+            n.id = make_stable_node_id(scope, &ident, idx);
+        }
+    }
+}
+
+/// Merge newly fetched nodes for a subscription into the full node list while:
+/// - matching ownership by stable `sub_id` (falling back to legacy `sub_id == None && group == remark`)
+/// - reusing previous node IDs when identity matches so config/shunt/ACL/Socks references stay intact
+/// - preserving all manual nodes and nodes belonging to other subscriptions.
+pub fn merge_subscription_nodes(
+    existing: Vec<Node>,
+    sub: &Subscription,
+    parsed: Vec<Node>,
+) -> Vec<Node> {
+    merge_subscription_nodes_with_diff(existing, sub, parsed).0
+}
+
+/// Same as `merge_subscription_nodes`, additionally returning `changed: bool` via direct
+/// structural comparison (zero JSON serialization overhead).
+pub fn merge_subscription_nodes_with_diff(
+    existing: Vec<Node>,
+    sub: &Subscription,
+    parsed: Vec<Node>,
+) -> (Vec<Node>, bool) {
+    use std::collections::{HashSet, VecDeque};
+
+    let mut kept = Vec::with_capacity(existing.len());
+    let mut old_sub_nodes: Vec<Node> = Vec::new();
+    let mut old_by_identity: BTreeMap<String, VecDeque<Node>> = BTreeMap::new();
+    let mut occupied_ids: HashSet<String> = HashSet::new();
+
+    for n in existing {
+        let belongs_to_sub = n.add_mode == 2
+            && (n.sub_id.as_deref() == Some(sub.id.as_str())
+                || (n.sub_id.is_none()
+                    && !sub.remark.is_empty()
+                    && n.group.eq_ignore_ascii_case(&sub.remark)));
+        if belongs_to_sub {
+            old_by_identity
+                .entry(node_identity_key(&n))
+                .or_default()
+                .push_back(n.clone());
+            old_sub_nodes.push(n);
+        } else {
+            occupied_ids.insert(n.id.clone());
+            kept.push(n);
+        }
+    }
+
+    let scope = if sub.id.is_empty() {
+        sub.remark.as_str()
+    } else {
+        sub.id.as_str()
+    };
+
+    let mut seen_ident: BTreeMap<String, usize> = BTreeMap::new();
+    let mut new_sub_nodes: Vec<Node> = Vec::with_capacity(parsed.len());
+    for mut node in parsed {
+        node.add_mode = 2;
+        node.group = sub.remark.clone();
+        node.sub_id = if sub.id.is_empty() {
+            None
+        } else {
+            Some(sub.id.clone())
+        };
+
+        let ident = node_identity_key(&node);
+        let reused_old = old_by_identity
+            .get_mut(&ident)
+            .and_then(|q| q.pop_front())
+            .filter(|old| !occupied_ids.contains(&old.id));
+
+        let final_id = if let Some(old_node) = reused_old {
+            // Preserve local user overrides (chain proxy, DNS resolver, strategy, mux, and TLS pinning/cert)
+            if node.chain_proxy.is_none() && old_node.chain_proxy.is_some() {
+                node.chain_proxy = old_node.chain_proxy;
+            }
+            if node.domain_resolver.is_none() && old_node.domain_resolver.is_some() {
+                node.domain_resolver = old_node.domain_resolver;
+            }
+            if node.domain_strategy.is_none() && old_node.domain_strategy.is_some() {
+                node.domain_strategy = old_node.domain_strategy;
+            }
+            if node.iface.is_none() && old_node.iface.is_some() {
+                node.iface = old_node.iface;
+            }
+            if node.mux.is_none() && old_node.mux.is_some() {
+                node.mux = old_node.mux;
+            }
+            if !node.uot && old_node.uot {
+                node.uot = true;
+            }
+            if let (Some(new_tls), Some(old_tls)) = (node.tls.as_mut(), old_node.tls.as_ref()) {
+                if new_tls.pin_sha256.is_none() && old_tls.pin_sha256.is_some() {
+                    new_tls.pin_sha256 = old_tls.pin_sha256.clone();
+                }
+                if new_tls.certificate_pem.is_none() && old_tls.certificate_pem.is_some() {
+                    new_tls.certificate_pem = old_tls.certificate_pem.clone();
+                }
+            }
+            old_node.id
+        } else {
+            let entry = seen_ident.entry(ident.clone()).or_insert(0);
+            let mut candidate;
+            loop {
+                let idx = *entry;
+                *entry += 1;
+                candidate = make_stable_node_id(scope, &ident, idx);
+                if !occupied_ids.contains(&candidate) {
+                    break;
+                }
+            }
+            candidate
+        };
+        occupied_ids.insert(final_id.clone());
+        node.id = final_id;
+        new_sub_nodes.push(node);
+    }
+
+    let changed = old_sub_nodes != new_sub_nodes;
+    kept.extend(new_sub_nodes);
+    (kept, changed)
+}
+
