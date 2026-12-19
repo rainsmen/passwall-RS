@@ -76,13 +76,13 @@ if [ "$VERSION" = "latest" ]; then
 	log "Resolving latest release tag from GitHub ($REPO)..."
 	TAG=""
 	API_URL="https://api.github.com/repos/${REPO}/releases/latest"
-	TAG="$(curl -fsSLk --connect-timeout 8 --max-time 15 "$API_URL" 2>/dev/null | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+	TAG="$(curl -fsSL --connect-timeout 8 --max-time 15 "$API_URL" 2>/dev/null | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
 	if [ -z "$TAG" ] && [ -n "$GH_PROXY" ]; then
-		TAG="$(curl -fsSLk --connect-timeout 8 --max-time 15 "$(apply_proxy "$API_URL")" 2>/dev/null | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+		TAG="$(curl -fsSL --connect-timeout 8 --max-time 15 "$(apply_proxy "$API_URL")" 2>/dev/null | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
 	fi
 	if [ -z "$TAG" ]; then
 		# Fallback via /releases/latest redirect location
-		LOC="$(curl -fsSLIk --connect-timeout 8 --max-time 15 "$(apply_proxy "https://github.com/${REPO}/releases/latest")" 2>/dev/null | grep -i '^location:' | tail -n 1 | tr -d '\r')"
+		LOC="$(curl -fsSLI --connect-timeout 8 --max-time 15 "$(apply_proxy "https://github.com/${REPO}/releases/latest")" 2>/dev/null | grep -i '^location:' | tail -n 1 | tr -d '\r')"
 		TAG="${LOC##*/}"
 	fi
 	[ -n "$TAG" ] || die "Failed to determine latest release tag. Try setting GH_PROXY=https://gh-proxy.org or VERSION=v0.1.0."
@@ -92,9 +92,10 @@ fi
 
 PKG_VER="${TAG#v}-1"
 BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
-TMP_DIR="/tmp/pw_rs_install_$$"
-trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
-mkdir -p "$TMP_DIR"
+OLD_UMASK="$(umask)"
+umask 077
+TMP_DIR="$(mktemp -d /tmp/pw_rs_install.XXXXXX)" || die "Failed to create secure temporary directory"
+trap 'umask "$OLD_UMASK" 2>/dev/null || true; rm -rf "$TMP_DIR"' EXIT INT TERM
 
 CORE_IPK="passwall-rs_${PKG_VER}_${ARCH}.ipk"
 LUCI_IPK="luci-app-passwall-rs_${PKG_VER}_all.ipk"
@@ -106,8 +107,8 @@ download_file() {
 	fname="$1"
 	url="$(apply_proxy "${BASE_URL}/${fname}")"
 	log "Downloading ${fname}..."
-	curl -fSLk --connect-timeout 8 --max-time 120 -o "${TMP_DIR}/${fname}" "$url" \
-		|| die "Download failed: ${url}"
+	curl -fSL --connect-timeout 8 --max-time 120 -o "${TMP_DIR}/${fname}" "$url" \
+		|| die "Download failed: ${url} (ensure ca-bundle/ca-certificates is installed and system clock is accurate)"
 }
 
 download_file "SHA256SUMS"
@@ -134,6 +135,9 @@ else
 	warn "sha256sum not found, skipping checksum verification."
 fi
 
+# Restore original umask before opkg install and service restarts so system files keep normal permissions
+umask "$OLD_UMASK"
+
 # Stop running daemon cleanly before upgrading
 /etc/init.d/passwall-rs stop >/dev/null 2>&1 || true
 
@@ -145,9 +149,11 @@ else
 fi
 
 rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null || true
-/etc/init.d/rpcd restart >/dev/null 2>&1 || true
-/etc/init.d/passwall-rs enable >/dev/null 2>&1 || true
-/etc/init.d/passwall-rs restart >/dev/null 2>&1 || true
+/etc/init.d/rpcd restart >/dev/null 2>&1 || warn "Failed to restart rpcd; please restart rpcd manually."
+/etc/init.d/passwall-rs enable >/dev/null 2>&1 || warn "Failed to enable passwall-rs service."
+if ! /etc/init.d/passwall-rs restart; then
+	die "passwall-rs installed, but service restart failed. Check /tmp/log/passwall-rs.log or run: /usr/bin/passwall-rs status"
+fi
 
 log "Installation complete!"
 log "Open LuCI -> Services -> PassWall Rust (refresh browser with cache cleared if upgrading)."

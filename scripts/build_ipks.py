@@ -164,7 +164,7 @@ def build_ipk(
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build OpenWrt .ipk packages for passwall-rs")
-    ap.add_argument("--version", default="0.1.0-1", help="Package version (default: 0.1.0-1)")
+    ap.add_argument("--version", default="0.1.1-1", help="Package version (default: 0.1.1-1)")
     ap.add_argument("--out-dir", default=str(REPO_ROOT / "dist"), help="Output directory")
     args = ap.parse_args()
 
@@ -198,7 +198,7 @@ def main() -> None:
             {
                 "Package": "passwall-rs",
                 "Version": ver,
-                "Depends": "curl, ca-bundle",
+                "Depends": "curl, ca-bundle, nftables, ip-full, kmod-nft-tproxy, kmod-nft-socket, kmod-nft-nat",
                 "Section": "net",
                 "Architecture": "all",
                 "Maintainer": "passwall-RS",
@@ -245,7 +245,7 @@ def main() -> None:
         {
             "Package": "luci-app-passwall-rs",
             "Version": ver,
-            "Depends": "passwall-rs, luci-base, rpcd-mod-ucode",
+            "Depends": "passwall-rs, luci-base, rpcd, rpcd-mod-ucode, ucode",
             "Section": "luci",
             "Architecture": "all",
             "Maintainer": "passwall-RS",
