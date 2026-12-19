@@ -1,24 +1,66 @@
 use pw_core::{CoreRunRequest, ProtoProxyRequest, adapter_for};
 use pw_model::*;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::process::Command;
 
-const TACHYON_BIN: &str = "/home/rainan/projects/passwall-rust/.tools/tachyon-bin/tachyon-core";
 const WG_PRIV: &str = "KL6DAAkh3Ryeb5J+nZzRpgEa/nxeTyOq6IY/6hCASnI=";
 const WG_PUB: &str = "BQyKkWmudnOmOA2c/J38o6ZYCyV1wdtHagNKfmXssGw=";
 const REALITY_PUB: &str = "TPMsJpTd7BJ-mfp7k8Ekcvg-IZFgrC1Udg9xxz_LCF8";
 const ECDSA_PRIV: &str = "MHcCAQEEIFovvNIwp/jBq/QET6SkehulYkEOTxUvoiGrIM2TyS7YoAoGCCqGSM49AwEHoUQDQgAEg3vMuM5J8e7vYxVFum2KLSc6GueCvrvRL8O1NbTUyciBgzF4IfGQkYhfxA4yfhIYvtYHiH7KHiknPWcZK18h4A==";
 const ECDSA_PUB: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEg3vMuM5J8e7vYxVFum2KLSc6GueCvrvRL8O1NbTUyciBgzF4IfGQkYhfxA4yfhIYvtYHiH7KHiknPWcZK18h4A==";
 
+fn locate_core_bin(env_var: &str, rel_from_manifest: &[&str], bin_names: &[&str]) -> Option<PathBuf> {
+    if let Ok(val) = std::env::var(env_var) {
+        let p = PathBuf::from(val.trim());
+        if !p.as_os_str().is_empty() && p.exists() {
+            return Some(p);
+        }
+    }
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for rel in rel_from_manifest {
+        let p = manifest_dir.join(rel);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    if let Ok(path_env) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_env) {
+            for name in bin_names {
+                let p = dir.join(name);
+                if p.exists() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn require_core_check() -> bool {
+    matches!(
+        std::env::var("PW_REQUIRE_CORE_CHECK").as_deref(),
+        Ok("1") | Ok("true") | Ok("TRUE")
+    )
+}
+
 fn tachyon_check(name: &str, json_text: &str) {
     let dir = std::env::temp_dir().join("pw_core_rust_tests");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}.json"));
     std::fs::write(&path, json_text).unwrap();
-    if !std::path::Path::new(TACHYON_BIN).exists() {
+    let Some(bin) = locate_core_bin(
+        "PW_TACHYON_BIN",
+        &["../../../.tools/tachyon-bin/tachyon-core"],
+        &["tachyon-core"],
+    ) else {
+        if require_core_check() {
+            panic!("PW_REQUIRE_CORE_CHECK=1 set, but tachyon-core binary not found (set PW_TACHYON_BIN)");
+        }
+        eprintln!("[SKIP] tachyon-core binary not found; skipped native check for {name} (set PW_TACHYON_BIN or PW_REQUIRE_CORE_CHECK=1)");
         return;
-    }
-    let out = Command::new(TACHYON_BIN)
+    };
+    let out = Command::new(&bin)
         .args(["check", "-c", path.to_str().unwrap()])
         .output()
         .expect("run tachyon-core check");
@@ -447,5 +489,32 @@ fn singbox_and_xray_adapters_emit_valid_json() {
         let val: serde_json::Value = serde_json::from_str(&generated.config_text).expect("valid JSON");
         assert!(val.get("inbounds").is_some());
         assert!(val.get("outbounds").is_some());
+
+        // Also run native core validation when sing-box / xray binary is available in the environment
+        let (env_var, names, label) = match core {
+            CoreType::SingBox => ("PW_SINGBOX_BIN", &["sing-box"][..], "sing-box"),
+            CoreType::Xray => ("PW_XRAY_BIN", &["xray"][..], "xray"),
+            _ => continue,
+        };
+        if let Some(bin) = locate_core_bin(env_var, &[], names) {
+            let dir = std::env::temp_dir().join("pw_core_rust_tests");
+            std::fs::create_dir_all(&dir).unwrap();
+            let cfg_path = dir.join(format!("rust_native_{label}.json"));
+            std::fs::write(&cfg_path, &generated.config_text).unwrap();
+            let out = Command::new(&bin)
+                .args(adapter.check_args(&cfg_path))
+                .output()
+                .expect("run native core check");
+            assert!(
+                out.status.success(),
+                "{label} native check failed:\nstdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        } else if require_core_check() {
+            panic!("PW_REQUIRE_CORE_CHECK=1 set, but {label} binary not found (set {env_var})");
+        } else {
+            eprintln!("[SKIP] {label} binary not found; ran JSON schema check only (set {env_var} for native check)");
+        }
     }
 }

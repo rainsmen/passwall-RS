@@ -92,6 +92,8 @@ struct BuildState {
     fragment: bool,
     record_fragment: bool,
     srs_cache_dir: String,
+    visiting_nodes: Vec<String>,
+    emitted_tags: BTreeSet<String>,
 }
 
 #[derive(Clone)]
@@ -145,6 +147,8 @@ fn build_for_flavor(
         fragment,
         record_fragment,
         srs_cache_dir: srs_dir,
+        visiting_nodes: Vec::new(),
+        emitted_tags: BTreeSet::new(),
     };
 
     // 1. Inbounds
@@ -807,62 +811,147 @@ fn resolve_shunt_target(
     }
 }
 
+const MAX_OUTBOUND_CHAIN_DEPTH: usize = 64;
+
 fn emit_node_outbound(
     st: &mut BuildState,
     node: &Node,
     tag_prefix: Option<&str>,
     snap: &StoreSnapshot,
 ) -> Result<String, CoreError> {
-    match node.protocol {
+    if let Some(pos) = st.visiting_nodes.iter().position(|id| id == &node.id) {
+        let mut cycle: Vec<&str> = st.visiting_nodes[pos..].iter().map(String::as_str).collect();
+        cycle.push(node.id.as_str());
+        return Err(CoreError::InvalidConfig(format!(
+            "node reference cycle detected: {}",
+            cycle.join(" -> ")
+        )));
+    }
+    if st.visiting_nodes.len() >= MAX_OUTBOUND_CHAIN_DEPTH {
+        return Err(CoreError::InvalidConfig(format!(
+            "node chain depth exceeded maximum limit ({MAX_OUTBOUND_CHAIN_DEPTH}) at node '{}'",
+            node.id
+        )));
+    }
+    st.visiting_nodes.push(node.id.clone());
+    let res = emit_node_outbound_inner(st, node, tag_prefix, snap);
+    st.visiting_nodes.pop();
+    res
+}
+
+fn apply_landing_chain(
+    st: &mut BuildState,
+    node: &Node,
+    base_tag: String,
+    snap: &StoreSnapshot,
+) -> Result<String, CoreError> {
+    if let Some(ChainProxy::Landing { ref node_id }) = node.chain_proxy {
+        if st.visiting_nodes.iter().any(|id| id == node_id) {
+            return Err(CoreError::InvalidConfig(format!(
+                "node reference cycle detected via landing proxy: {} -> {}",
+                node.id, node_id
+            )));
+        }
+        if st.visiting_nodes.len() >= MAX_OUTBOUND_CHAIN_DEPTH {
+            return Err(CoreError::InvalidConfig(format!(
+                "node chain depth exceeded maximum limit ({MAX_OUTBOUND_CHAIN_DEPTH}) at landing '{}'",
+                node_id
+            )));
+        }
+        let landing = resolve_node(node_id, snap)?;
+        if matches!(
+            landing.protocol,
+            Protocol::UrlTest | Protocol::Balancing | Protocol::Shunt | Protocol::Iface
+        ) {
+            return Err(CoreError::InvalidConfig(format!(
+                "landing node '{}' has unsupported special protocol `{:?}`",
+                landing.id, landing.protocol
+            )));
+        }
+        let landing_tag = format!(
+            "{base_tag} -> {}:{}",
+            landing.id,
+            if landing.remarks.is_empty() {
+                &landing.id
+            } else {
+                &landing.remarks
+            }
+        );
+        if st.emitted_tags.insert(landing_tag.clone()) {
+            let landing_val =
+                build_single_outbound(st, &landing, &landing_tag, Some(&base_tag), None)?;
+            let landing_ep = matches!(landing.protocol, Protocol::Wireguard | Protocol::Amneziawg)
+                || (st.flavor == Flavor::SingBox && landing.protocol == Protocol::Masque);
+            if landing_ep {
+                st.endpoints.push(landing_val);
+            } else {
+                st.outbounds.push(landing_val);
+            }
+        }
+        return Ok(landing_tag);
+    }
+    Ok(base_tag)
+}
+
+fn emit_node_outbound_inner(
+    st: &mut BuildState,
+    node: &Node,
+    tag_prefix: Option<&str>,
+    snap: &StoreSnapshot,
+) -> Result<String, CoreError> {
+    let emitted_tag = match node.protocol {
         Protocol::UrlTest | Protocol::Balancing => {
             let ut_tag = format!("urltest-{}", node.id);
-            if st
-                .outbounds
-                .iter()
-                .any(|o| o.get("tag").and_then(Value::as_str) == Some(ut_tag.as_str()))
-            {
-                return Ok(ut_tag);
-            }
-            let ut = node.urltest.as_ref().cloned().unwrap_or_default();
-            let mut members = Vec::new();
-            let mut seen = BTreeSet::new();
-            for mid in &ut.nodes {
-                let child = resolve_node(mid, snap)?;
-                let child_prefix = format!("ut-{mid}");
-                let tag = emit_node_outbound(st, &child, Some(&child_prefix), snap)?;
-                if seen.insert(tag.clone()) {
-                    members.push(tag);
+            if !st.emitted_tags.contains(&ut_tag) {
+                let ut = node.urltest.as_ref().cloned().unwrap_or_default();
+                let mut members = Vec::new();
+                let mut seen_member_ids = BTreeSet::new();
+                let mut seen_tags = BTreeSet::new();
+                for mid in &ut.nodes {
+                    if !seen_member_ids.insert(mid.clone()) {
+                        continue;
+                    }
+                    let child = resolve_node(mid, snap)?;
+                    let child_prefix = format!("ut-{mid}");
+                    let tag = emit_node_outbound(st, &child, Some(&child_prefix), snap)?;
+                    if seen_tags.insert(tag.clone()) {
+                        members.push(tag);
+                    }
+                }
+                if members.is_empty() {
+                    return Err(CoreError::InvalidConfig(format!(
+                        "urltest node {} has no valid members",
+                        node.id
+                    )));
+                }
+                if st.emitted_tags.insert(ut_tag.clone()) {
+                    st.outbounds.push(json!({
+                        "type": "urltest",
+                        "tag": ut_tag,
+                        "outbounds": members,
+                        "url": ut.url.as_deref().unwrap_or("https://www.gstatic.com/generate_204"),
+                        "interval": normalize_duration(ut.interval.as_deref(), "3m"),
+                        "tolerance": ut.tolerance.unwrap_or(50),
+                        "idle_timeout": normalize_duration(ut.idle_timeout.as_deref(), "30m"),
+                        "interrupt_exist_connections": ut.interrupt_exist_connections
+                    }));
                 }
             }
-            if members.is_empty() {
-                return Err(CoreError::InvalidConfig(format!(
-                    "urltest node {} has no valid members",
-                    node.id
-                )));
-            }
-            st.outbounds.push(json!({
-                "type": "urltest",
-                "tag": ut_tag,
-                "outbounds": members,
-                "url": ut.url.as_deref().unwrap_or("https://www.gstatic.com/generate_204"),
-                "interval": normalize_duration(ut.interval.as_deref(), "3m"),
-                "tolerance": ut.tolerance.unwrap_or(50),
-                "idle_timeout": normalize_duration(ut.idle_timeout.as_deref(), "30m"),
-                "interrupt_exist_connections": ut.interrupt_exist_connections
-            }));
-            Ok(ut_tag)
+            ut_tag
         }
         Protocol::Iface => {
             let tag = tag_prefix.unwrap_or(&node.id).to_string();
-            let mut ob = Map::new();
-            ob.insert("type".into(), json!("direct"));
-            ob.insert("tag".into(), json!(tag));
-            if let Some(ref iface) = node.iface {
-                ob.insert("bind_interface".into(), json!(iface));
+            if st.emitted_tags.insert(tag.clone()) {
+                let mut ob = Map::new();
+                ob.insert("type".into(), json!("direct"));
+                ob.insert("tag".into(), json!(tag));
+                if let Some(ref iface) = node.iface {
+                    ob.insert("bind_interface".into(), json!(iface));
+                }
+                ob.insert("routing_mark".into(), json!(255));
+                st.outbounds.push(Value::Object(ob));
             }
-            ob.insert("routing_mark".into(), json!(255));
-            st.outbounds.push(Value::Object(ob));
-            Ok(tag)
+            tag
         }
         _ => {
             let base_tag = tag_prefix.unwrap_or(&node.id);
@@ -888,40 +977,42 @@ fn emit_node_outbound(
             // ShadowTLS wrapper
             if let Some(ref stls) = node.shadowtls {
                 let stls_tag = format!("{tag}_shadowtls");
-                let ver = if st.flavor == Flavor::Tachyon {
-                    stls.version.max(2)
-                } else {
-                    stls.version.max(1)
-                };
-                let mut stls_tls = Map::new();
-                stls_tls.insert("enabled".into(), json!(true));
-                if let Some(ref sni) = stls.server_name {
-                    stls_tls.insert("server_name".into(), json!(sni));
+                if st.emitted_tags.insert(stls_tag.clone()) {
+                    let ver = if st.flavor == Flavor::Tachyon {
+                        stls.version.max(2)
+                    } else {
+                        stls.version.max(1)
+                    };
+                    let mut stls_tls = Map::new();
+                    stls_tls.insert("enabled".into(), json!(true));
+                    if let Some(ref sni) = stls.server_name {
+                        stls_tls.insert("server_name".into(), json!(sni));
+                    }
+                    if stls.utls {
+                        stls_tls.insert(
+                            "utls".into(),
+                            json!({
+                                "enabled": true,
+                                "fingerprint": stls.fingerprint.as_deref().unwrap_or("chrome")
+                            }),
+                        );
+                    }
+                    let mut stls_ob = Map::new();
+                    stls_ob.insert("type".into(), json!("shadowtls"));
+                    stls_ob.insert("tag".into(), json!(stls_tag));
+                    stls_ob.insert("server".into(), json!(node.address.to_ascii_lowercase()));
+                    stls_ob.insert("server_port".into(), json!(node.port));
+                    stls_ob.insert("version".into(), json!(ver));
+                    if let Some(ref pw) = stls.password {
+                        stls_ob.insert("password".into(), json!(pw));
+                    }
+                    stls_ob.insert("tls".into(), Value::Object(stls_tls));
+                    stls_ob.insert("detour".into(), json!(detour.as_deref().unwrap_or("direct")));
+                    if is_hostname(&node.address) {
+                        stls_ob.insert("domain_resolver".into(), json!({ "server": "direct" }));
+                    }
+                    st.outbounds.push(Value::Object(stls_ob));
                 }
-                if stls.utls {
-                    stls_tls.insert(
-                        "utls".into(),
-                        json!({
-                            "enabled": true,
-                            "fingerprint": stls.fingerprint.as_deref().unwrap_or("chrome")
-                        }),
-                    );
-                }
-                let mut stls_ob = Map::new();
-                stls_ob.insert("type".into(), json!("shadowtls"));
-                stls_ob.insert("tag".into(), json!(stls_tag));
-                stls_ob.insert("server".into(), json!(node.address.to_ascii_lowercase()));
-                stls_ob.insert("server_port".into(), json!(node.port));
-                stls_ob.insert("version".into(), json!(ver));
-                if let Some(ref pw) = stls.password {
-                    stls_ob.insert("password".into(), json!(pw));
-                }
-                stls_ob.insert("tls".into(), Value::Object(stls_tls));
-                stls_ob.insert("detour".into(), json!(detour.as_deref().unwrap_or("direct")));
-                if is_hostname(&node.address) {
-                    stls_ob.insert("domain_resolver".into(), json!({ "server": "direct" }));
-                }
-                st.outbounds.push(Value::Object(stls_ob));
                 detour = Some(stls_tag);
             }
 
@@ -929,42 +1020,23 @@ fn emit_node_outbound(
                 st.direct_node_ids.insert(node.id.clone());
             }
 
-            let ob_value = build_single_outbound(st, node, &tag, detour.as_deref(), bind_iface.as_deref())?;
-            let is_endpoint = matches!(node.protocol, Protocol::Wireguard | Protocol::Amneziawg)
-                || (st.flavor == Flavor::SingBox && node.protocol == Protocol::Masque);
-            if is_endpoint {
-                st.endpoints.push(ob_value);
-            } else {
-                st.outbounds.push(ob_value);
-            }
-
-            // Landing chain proxy (detour landing node through this outbound)
-            if let Some(ChainProxy::Landing { ref node_id }) = node.chain_proxy {
-                let landing = resolve_node(node_id, snap)?;
-                let landing_tag = format!(
-                    "{tag} -> {}:{}",
-                    landing.id,
-                    if landing.remarks.is_empty() {
-                        &landing.id
-                    } else {
-                        &landing.remarks
-                    }
-                );
-                let landing_val =
-                    build_single_outbound(st, &landing, &landing_tag, Some(&tag), None)?;
-                let landing_ep = matches!(landing.protocol, Protocol::Wireguard | Protocol::Amneziawg)
-                    || (st.flavor == Flavor::SingBox && landing.protocol == Protocol::Masque);
-                if landing_ep {
-                    st.endpoints.push(landing_val);
+            if st.emitted_tags.insert(tag.clone()) {
+                let ob_value =
+                    build_single_outbound(st, node, &tag, detour.as_deref(), bind_iface.as_deref())?;
+                let is_endpoint = matches!(node.protocol, Protocol::Wireguard | Protocol::Amneziawg)
+                    || (st.flavor == Flavor::SingBox && node.protocol == Protocol::Masque);
+                if is_endpoint {
+                    st.endpoints.push(ob_value);
                 } else {
-                    st.outbounds.push(landing_val);
+                    st.outbounds.push(ob_value);
                 }
-                return Ok(landing_tag);
             }
-
-            Ok(tag)
+            tag
         }
-    }
+    };
+
+    // Apply `ChainProxy::Landing` uniformly across BOTH special (URLTest/Balancing/Iface) and regular nodes
+    apply_landing_chain(st, node, emitted_tag, snap)
 }
 
 fn build_single_outbound(
@@ -1303,11 +1375,9 @@ fn build_domain_resolver(st: &mut BuildState, node: &Node) -> Value {
                     json!({ "tag": tag, "type": "local" })
                 }
             } else {
-                let (h, p) = dr
-                    .server
-                    .rsplit_once(':')
-                    .and_then(|(h, p)| p.parse::<u16>().ok().map(|pn| (h, pn)))
-                    .unwrap_or((dr.server.as_str(), 53));
+                let default_port = if matches!(dr.proto.as_str(), "tls" | "quic") { 853 } else { 53 };
+                let (h, p) = pw_model::parse_dns_host_port(&dr.server, default_port)
+                    .unwrap_or_else(|_| (dr.server.clone(), default_port));
                 json!({
                     "tag": tag,
                     "type": dr.proto,

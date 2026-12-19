@@ -3,8 +3,8 @@ use crate::{
     parse_wireguard_reserved,
 };
 use pw_model::{
-    AppConfig, CoreType, Node, Protocol, RemoteDnsProtocol, StoreSnapshot, TcpProxyWay,
-    TransportConfig,
+    AppConfig, ChainProxy, CoreType, Node, Protocol, RemoteDnsProtocol, StoreSnapshot, TcpProxyWay,
+    TransportConfig, validate_nodes_graph,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -90,17 +90,30 @@ impl CoreAdapter for XrayAdapter {
         }
 
         if let Some(ref node_id) = req.node_id {
+            validate_nodes_graph(&snap.nodes).map_err(CoreError::InvalidConfig)?;
             let node = snap
                 .find_node(node_id)
                 .ok_or_else(|| CoreError::NodeNotFound(node_id.clone()))?;
-            if node.protocol == Protocol::Shunt {
+            let mut emitted_tags: BTreeSet<String> = BTreeSet::new();
+            let default_outbound_tag: String = if node.protocol == Protocol::Shunt {
                 let shunt = node.shunt.as_ref().cloned().unwrap_or_default();
-                if shunt.default_node != "_direct" && shunt.default_node != "_blackhole" {
-                    if let Some(def_node) = snap.find_node(&shunt.default_node) {
-                        outbounds.push(build_xray_outbound(def_node, "default")?);
-                        direct_node_ids.insert(def_node.id.clone());
+                let def_tag = match shunt.default_node.as_str() {
+                    "_direct" | "" => "direct".to_string(),
+                    "_blackhole" => "blackhole".to_string(),
+                    def_id => {
+                        let def_node = snap
+                            .find_node(def_id)
+                            .ok_or_else(|| CoreError::NodeNotFound(def_id.to_string()))?;
+                        emit_xray_node_chain(
+                            def_node,
+                            "default",
+                            snap,
+                            &mut outbounds,
+                            &mut emitted_tags,
+                            &mut direct_node_ids,
+                        )?
                     }
-                }
+                };
                 for rule in &snap.shunt_rules {
                     if shunt.shunt_group != rule.group {
                         continue;
@@ -108,27 +121,37 @@ impl CoreAdapter for XrayAdapter {
                     let Some(rt) = shunt.rules.get(&rule.id) else {
                         continue;
                     };
+                    if rule.invert {
+                        return Err(CoreError::InvalidConfig(format!(
+                            "Xray adapter does not support `invert = true` on shunt rule '{}'; switch core to Tachyon/Sing-Box or disable invert",
+                            rule.id
+                        )));
+                    }
+                    if let Some(ref ptag) = rt.proxy_tag {
+                        if !ptag.trim().is_empty() {
+                            return Err(CoreError::InvalidConfig(format!(
+                                "Xray adapter does not support per-rule `proxy_tag` ('{ptag}') on shunt rule '{}'",
+                                rule.id
+                            )));
+                        }
+                    }
                     let ob_tag = match rt.target.as_str() {
                         "_direct" => "direct".to_string(),
                         "_blackhole" => "blackhole".to_string(),
-                        "_default" => {
-                            if shunt.default_node == "_direct" {
-                                "direct".to_string()
-                            } else if shunt.default_node == "_blackhole" {
-                                "blackhole".to_string()
-                            } else {
-                                "default".to_string()
-                            }
-                        }
+                        "_default" => def_tag.clone(),
                         nid => {
-                            if let Some(target_node) = snap.find_node(nid) {
-                                let t = format!("shunt-{}", rule.id);
-                                outbounds.push(build_xray_outbound(target_node, &t)?);
-                                direct_node_ids.insert(target_node.id.clone());
-                                t
-                            } else {
-                                continue;
-                            }
+                            let target_node = snap
+                                .find_node(nid)
+                                .ok_or_else(|| CoreError::NodeNotFound(nid.to_string()))?;
+                            let t = format!("shunt-{}", rule.id);
+                            emit_xray_node_chain(
+                                target_node,
+                                &t,
+                                snap,
+                                &mut outbounds,
+                                &mut emitted_tags,
+                                &mut direct_node_ids,
+                            )?
                         }
                     };
                     let mut xr = Map::new();
@@ -146,12 +169,59 @@ impl CoreAdapter for XrayAdapter {
                     if let Some(ref p) = rule.port {
                         xr.insert("port".into(), json!(p));
                     }
+                    if !rule.source.is_empty() {
+                        xr.insert("source".into(), json!(rule.source));
+                    }
+                    if !rule.protocol.is_empty() {
+                        xr.insert("protocol".into(), json!(rule.protocol));
+                    }
+                    if !rule.inbound.is_empty() {
+                        let mapped_inbounds: Vec<String> = rule
+                            .inbound
+                            .iter()
+                            .map(|ib| match ib.as_str() {
+                                "socks" => "socks-in".to_string(),
+                                "http" => "http-in".to_string(),
+                                other => other.to_string(),
+                            })
+                            .collect();
+                        xr.insert("inboundTag".into(), json!(mapped_inbounds));
+                    }
                     rules.push(Value::Object(xr));
                 }
+                def_tag
             } else {
-                outbounds.push(build_xray_outbound(node, "proxy")?);
-                direct_node_ids.insert(node.id.clone());
-            }
+                emit_xray_node_chain(
+                    node,
+                    "proxy",
+                    snap,
+                    &mut outbounds,
+                    &mut emitted_tags,
+                    &mut direct_node_ids,
+                )?
+            };
+
+            // Ensure explicit catch-all fallback rule matches configured default_outbound_tag
+            rules.push(json!({
+                "type": "field",
+                "network": "tcp,udp",
+                "outboundTag": default_outbound_tag
+            }));
+        } else if let Some((ref socks_addr, socks_port)) = req.dns_socks {
+            // Standalone DNS core mode: route remote DNS egress through the local proxy SOCKS5 port
+            outbounds.push(json!({
+                "tag": "dns_socks_out",
+                "protocol": "socks",
+                "settings": {
+                    "servers": [{ "address": socks_addr, "port": socks_port }]
+                },
+                "streamSettings": { "sockopt": { "mark": 255 } }
+            }));
+            rules.push(json!({
+                "type": "field",
+                "network": "tcp,udp",
+                "outboundTag": "dns_socks_out"
+            }));
         }
 
         outbounds.push(json!({
@@ -181,22 +251,38 @@ impl CoreAdapter for XrayAdapter {
 
             let mut servers = Vec::new();
             match req.remote_dns_protocol.unwrap_or(RemoteDnsProtocol::Tcp) {
-                RemoteDnsProtocol::Doh => {
+                RemoteDnsProtocol::Doh | RemoteDnsProtocol::Http3 => {
                     servers.push(json!(req.remote_dns_doh.as_deref().unwrap_or("https://1.1.1.1/dns-query")));
                 }
                 RemoteDnsProtocol::Udp => {
                     let (addr, port) = req.remote_dns_server.clone().unwrap_or(("1.1.1.1".into(), 53));
                     servers.push(json!({ "address": addr, "port": port }));
                 }
-                _ => {
+                RemoteDnsProtocol::Tcp => {
                     let (addr, port) = req.remote_dns_server.clone().unwrap_or(("1.1.1.1".into(), 53));
-                    servers.push(json!({ "address": format!("tcp://{addr}"), "port": port }));
+                    let host_uri = if addr.parse::<std::net::Ipv6Addr>().is_ok() {
+                        format!("[{addr}]")
+                    } else {
+                        addr
+                    };
+                    servers.push(json!({ "address": format!("tcp://{host_uri}"), "port": port }));
+                }
+                RemoteDnsProtocol::Tls | RemoteDnsProtocol::Quic => {
+                    return Err(CoreError::InvalidConfig(
+                        "Xray DNS adapter supports TCP/UDP/DoH remote DNS; switch remote_protocol to tcp/udp/doh or switch DNS core to Tachyon/Sing-Box".into()
+                    ));
                 }
             }
             if req.remote_dns_fake {
                 servers.insert(0, json!("fakedns"));
             }
             dns_obj.insert("servers".into(), Value::Array(servers));
+            let query_strategy = match req.remote_dns_strategy.as_str() {
+                "UseIPv4" | "ipv4_only" => "UseIPv4",
+                "UseIPv6" | "ipv6_only" => "UseIPv6",
+                _ => "UseIP",
+            };
+            dns_obj.insert("queryStrategy".into(), json!(query_strategy));
             if let Some(ref cip) = req.remote_dns_client_ip {
                 dns_obj.insert("clientIp".into(), json!(cip));
             }
@@ -267,9 +353,130 @@ impl CoreAdapter for XrayAdapter {
     }
 }
 
-fn build_xray_outbound(node: &Node, tag: &str) -> Result<Value, CoreError> {
+fn emit_xray_node_chain(
+    node: &Node,
+    tag: &str,
+    snap: &StoreSnapshot,
+    outbounds: &mut Vec<Value>,
+    emitted_tags: &mut BTreeSet<String>,
+    direct_node_ids: &mut BTreeSet<String>,
+) -> Result<String, CoreError> {
+    emit_xray_node_chain_depth(node, tag, snap, outbounds, emitted_tags, direct_node_ids, 0)
+}
+
+fn emit_xray_node_chain_depth(
+    node: &Node,
+    tag: &str,
+    snap: &StoreSnapshot,
+    outbounds: &mut Vec<Value>,
+    emitted_tags: &mut BTreeSet<String>,
+    direct_node_ids: &mut BTreeSet<String>,
+    depth: usize,
+) -> Result<String, CoreError> {
+    if depth >= 64 {
+        return Err(CoreError::InvalidConfig(format!(
+            "Xray proxy chain depth exceeded limit (64) at node '{}'",
+            node.id
+        )));
+    }
+    if matches!(
+        node.protocol,
+        Protocol::UrlTest | Protocol::Balancing | Protocol::Shunt
+    ) {
+        return Err(CoreError::InvalidConfig(format!(
+            "Xray adapter does not support nested special protocol `{:?}` on node '{}'",
+            node.protocol, node.id
+        )));
+    }
+    if node.protocol == Protocol::Iface {
+        let iface = node.iface.as_deref().unwrap_or("");
+        if emitted_tags.insert(tag.to_string()) {
+            let mut sockopt = Map::new();
+            sockopt.insert("mark".into(), json!(255));
+            if !iface.is_empty() {
+                sockopt.insert("interface".into(), json!(iface));
+            }
+            outbounds.push(json!({
+                "tag": tag,
+                "protocol": "freedom",
+                "streamSettings": { "sockopt": Value::Object(sockopt) }
+            }));
+        }
+        return Ok(tag.to_string());
+    }
+
+    let mut dialer_proxy: Option<String> = None;
+    let mut bind_iface: Option<String> = None;
+    match &node.chain_proxy {
+        Some(ChainProxy::Preproxy { node_id }) => {
+            let pre = snap
+                .find_node(node_id)
+                .ok_or_else(|| CoreError::NodeNotFound(node_id.clone()))?;
+            let pre_tag = format!("pre-{}", pre.id);
+            let actual_pre = emit_xray_node_chain_depth(
+                pre,
+                &pre_tag,
+                snap,
+                outbounds,
+                emitted_tags,
+                direct_node_ids,
+                depth + 1,
+            )?;
+            dialer_proxy = Some(actual_pre);
+        }
+        Some(ChainProxy::OutboundIface { iface }) => {
+            bind_iface = Some(iface.clone());
+        }
+        _ => {}
+    }
+
+    if dialer_proxy.is_none() && !node.address.is_empty() {
+        direct_node_ids.insert(node.id.clone());
+    }
+    if emitted_tags.insert(tag.to_string()) {
+        outbounds.push(build_xray_outbound(
+            node,
+            tag,
+            dialer_proxy.as_deref(),
+            bind_iface.as_deref(),
+        )?);
+    }
+
+    if let Some(ChainProxy::Landing { node_id }) = &node.chain_proxy {
+        let landing = snap
+            .find_node(node_id)
+            .ok_or_else(|| CoreError::NodeNotFound(node_id.clone()))?;
+        let landing_tag = format!("{tag}-land-{}", landing.id);
+        if emitted_tags.insert(landing_tag.clone()) {
+            outbounds.push(build_xray_outbound(
+                landing,
+                &landing_tag,
+                Some(tag),
+                None,
+            )?);
+        }
+        return Ok(landing_tag);
+    }
+
+    Ok(tag.to_string())
+}
+
+fn build_xray_outbound(
+    node: &Node,
+    tag: &str,
+    dialer_proxy: Option<&str>,
+    bind_iface: Option<&str>,
+) -> Result<Value, CoreError> {
     let mut stream = Map::new();
-    stream.insert("sockopt".into(), json!({ "mark": 255 }));
+    let mut sockopt = Map::new();
+    sockopt.insert("mark".into(), json!(255));
+    if let Some(dp) = dialer_proxy {
+        sockopt.insert("dialerProxy".into(), json!(dp));
+    }
+    if let Some(iface) = bind_iface {
+        sockopt.insert("interface".into(), json!(iface));
+    }
+    stream.insert("sockopt".into(), Value::Object(sockopt));
 
     if let Some(ref tr) = node.transport {
         match tr {
@@ -308,8 +515,26 @@ fn build_xray_outbound(node: &Node, tag: &str) -> Result<Value, CoreError> {
                     }),
                 );
             }
-            _ => {
+            TransportConfig::Tcp { http_guise, .. } => {
+                if *http_guise {
+                    return Err(CoreError::InvalidConfig(format!(
+                        "Xray adapter does not support TCP HTTP guise on node '{}'",
+                        node.id
+                    )));
+                }
                 stream.insert("network".into(), json!("raw"));
+            }
+            TransportConfig::Http { .. } => {
+                return Err(CoreError::InvalidConfig(format!(
+                    "Xray adapter does not support HTTP/2 transport on node '{}'; use ws/grpc/httpupgrade/xhttp or switch core",
+                    node.id
+                )));
+            }
+            TransportConfig::Quic => {
+                return Err(CoreError::InvalidConfig(format!(
+                    "Xray adapter does not support QUIC transport on node '{}'",
+                    node.id
+                )));
             }
         }
     } else {
@@ -401,7 +626,11 @@ fn build_xray_outbound(node: &Node, tag: &str) -> Result<Value, CoreError> {
                 "mtu": wg.mtu.unwrap_or(1420),
                 "peers": [{
                     "publicKey": wg.peer_public_key,
-                    "endpoint": format!("{}:{}", node.address, node.port)
+                    "endpoint": if node.address.parse::<std::net::Ipv6Addr>().is_ok() {
+                        format!("[{}]:{}", node.address, node.port)
+                    } else {
+                        format!("{}:{}", node.address, node.port)
+                    }
                 }]
             });
             if let Some(res) = wg.reserved.as_deref().and_then(parse_wireguard_reserved) {
@@ -409,14 +638,30 @@ fn build_xray_outbound(node: &Node, tag: &str) -> Result<Value, CoreError> {
             }
             ("wireguard", s)
         }
-        Protocol::Socks => (
-            "socks",
-            json!({ "servers": [{ "address": node.address, "port": node.port }] }),
-        ),
-        Protocol::Http => (
-            "http",
-            json!({ "servers": [{ "address": node.address, "port": node.port }] }),
-        ),
+        Protocol::Socks => {
+            let mut srv = json!({ "address": node.address, "port": node.port });
+            if node.username.as_deref().is_some_and(|u| !u.is_empty())
+                || node.password.as_deref().is_some_and(|p| !p.is_empty())
+            {
+                srv["users"] = json!([{
+                    "user": node.username.as_deref().unwrap_or(""),
+                    "pass": node.password.as_deref().unwrap_or("")
+                }]);
+            }
+            ("socks", json!({ "servers": [srv] }))
+        }
+        Protocol::Http => {
+            let mut srv = json!({ "address": node.address, "port": node.port });
+            if node.username.as_deref().is_some_and(|u| !u.is_empty())
+                || node.password.as_deref().is_some_and(|p| !p.is_empty())
+            {
+                srv["users"] = json!([{
+                    "user": node.username.as_deref().unwrap_or(""),
+                    "pass": node.password.as_deref().unwrap_or("")
+                }]);
+            }
+            ("http", json!({ "servers": [srv] }))
+        }
         _ => {
             return Err(CoreError::UnsupportedProtocol {
                 core: CoreType::Xray,
