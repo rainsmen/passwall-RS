@@ -1,5 +1,6 @@
 use crate::NetError;
-use pw_model::{AclRule, GlobalConfig, TcpProxyWay};
+use pw_model::{AclRule, GlobalConfig, TcpProxyWay, parse_strict_cidr};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
@@ -27,13 +28,39 @@ pub struct NftRenderInput {
     pub chnroute_ipv4: Vec<String>,
     pub chnroute_ipv6: Vec<String>,
     pub direct_ipv4: Vec<String>,
+    pub direct_ipv6: Vec<String>,
     pub proxy_ipv4: Vec<String>,
+    pub proxy_ipv6: Vec<String>,
     pub block_ipv4: Vec<String>,
+    pub block_ipv6: Vec<String>,
     pub acls: Vec<AclRule>,
     pub use_fakedns: bool,
 }
 
-fn acl_source_match_expr(src: &str) -> Option<String> {
+#[derive(Debug, Clone)]
+enum AclSourceMatch {
+    Ether(String),
+    Ipv4(String),
+    Ipv6(String),
+}
+
+impl AclSourceMatch {
+    fn expr(&self) -> &str {
+        match self {
+            Self::Ether(s) | Self::Ipv4(s) | Self::Ipv6(s) => s,
+        }
+    }
+
+    fn allows_v4(&self) -> bool {
+        matches!(self, Self::Ether(_) | Self::Ipv4(_))
+    }
+
+    fn allows_v6(&self) -> bool {
+        matches!(self, Self::Ether(_) | Self::Ipv6(_))
+    }
+}
+
+fn acl_source_match_expr(src: &str) -> Option<AclSourceMatch> {
     let s = src.trim();
     if s.is_empty() {
         return None;
@@ -41,17 +68,34 @@ fn acl_source_match_expr(src: &str) -> Option<String> {
     // MAC address: aa:bb:cc:dd:ee:ff
     let parts: Vec<&str> = s.split(':').collect();
     if parts.len() == 6 && parts.iter().all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit())) {
-        return Some(format!("ether saddr {}", s.to_ascii_lowercase()));
+        return Some(AclSourceMatch::Ether(format!("ether saddr {}", s.to_ascii_lowercase())));
     }
-    // IPv4 / IPv4 CIDR / IPv4 range
-    let base = s.split('/').next().unwrap_or(s).split('-').next().unwrap_or(s);
-    if base.parse::<std::net::Ipv4Addr>().is_ok() {
-        return Some(format!("ip saddr {s}"));
+    // IPv4 / IPv6 range: ip1-ip2
+    if let Some((a, b)) = s.split_once('-') {
+        if let (Ok(ip1), Ok(ip2)) = (a.trim().parse::<std::net::Ipv4Addr>(), b.trim().parse::<std::net::Ipv4Addr>()) {
+            return Some(AclSourceMatch::Ipv4(format!("ip saddr {ip1}-{ip2}")));
+        }
+        if let (Ok(ip1), Ok(ip2)) = (a.trim().parse::<std::net::Ipv6Addr>(), b.trim().parse::<std::net::Ipv6Addr>()) {
+            return Some(AclSourceMatch::Ipv6(format!("ip6 saddr {ip1}-{ip2}")));
+        }
+        return None;
     }
-    if base.parse::<std::net::Ipv6Addr>().is_ok() {
-        return Some(format!("ip6 saddr {s}"));
+    // Strict IPv4 / IPv6 single IP or CIDR
+    if let Some(norm) = parse_strict_cidr(s, false) {
+        return Some(AclSourceMatch::Ipv4(format!("ip saddr {norm}")));
+    }
+    if let Some(norm) = parse_strict_cidr(s, true) {
+        return Some(AclSourceMatch::Ipv6(format!("ip6 saddr {norm}")));
     }
     None
+}
+
+fn resolve_acl_ports(acl_ports: Option<&str>, global_ports: &Option<String>) -> Option<String> {
+    match acl_ports.map(str::trim) {
+        None | Some("") | Some("default") => global_ports.clone(),
+        Some(raw) if raw.eq_ignore_ascii_case("disable") || raw == "0" => None,
+        Some(raw) => format_ports_expr(raw),
+    }
 }
 
 fn write_acl_redirect_rules(
@@ -60,43 +104,90 @@ fn write_acl_redirect_rules(
     tcp_ports: &Option<String>,
     redir_port: u16,
     use_fakedns: bool,
+    ipv6_tproxy: bool,
 ) {
     for acl in acls.iter().filter(|a| a.enabled) {
         let mode = acl.mode.as_str();
         if mode.is_empty() || mode == "default" {
             continue;
         }
-        let ports_override = acl.tcp_redir_ports.as_deref().and_then(format_ports_expr);
-        let eff_ports = ports_override.as_ref().or(tcp_ports.as_ref());
+        let eff_ports = resolve_acl_ports(acl.tcp_redir_ports.as_deref(), tcp_ports);
         for src in &acl.sources {
-            let Some(m) = acl_source_match_expr(src) else { continue };
+            let Some(m_typed) = acl_source_match_expr(src) else { continue };
+            let m = m_typed.expr();
+            let do_v4 = m_typed.allows_v4();
+            let do_v6 = m_typed.allows_v6() && ipv6_tproxy;
             match mode {
                 "disable" | "direct" => {
                     let _ = writeln!(s, "    {m} return");
                 }
                 "global" => {
-                    if let Some(p) = eff_ports {
+                    if let Some(ref p) = eff_ports {
                         if use_fakedns {
-                            let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol tcp redirect to :{redir_port}");
+                            if do_v4 {
+                                let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol tcp redirect to :{redir_port}");
+                            }
+                            if do_v6 {
+                                let _ = writeln!(s, "    {m} ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto tcp redirect to :{redir_port}");
+                            }
                         }
-                        let _ = writeln!(s, "    {m} ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                        if do_v4 {
+                            let _ = writeln!(s, "    {m} ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                        }
+                        if do_v6 {
+                            let _ = writeln!(s, "    {m} meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{redir_port}");
+                        }
                     }
                     let _ = writeln!(s, "    {m} return");
                 }
                 "gfwlist" => {
-                    if let Some(p) = eff_ports {
-                        let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol tcp tcp dport {p} redirect to :{redir_port}");
-                        let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                    if let Some(ref p) = eff_ports {
+                        if use_fakedns {
+                            if do_v4 {
+                                let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol tcp redirect to :{redir_port}");
+                            }
+                            if do_v6 {
+                                let _ = writeln!(s, "    {m} ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto tcp redirect to :{redir_port}");
+                            }
+                        }
+                        if do_v4 {
+                            let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                            let _ = writeln!(s, "    {m} ip daddr @psw_proxy_dyn ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                            let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                        }
+                        if do_v6 {
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_proxy6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{redir_port}");
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_proxy_dyn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{redir_port}");
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_gfw6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{redir_port}");
+                        }
                     }
                     let _ = writeln!(s, "    {m} return");
                 }
                 "chn_whitelist" => {
-                    if let Some(p) = eff_ports {
-                        let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol tcp tcp dport {p} redirect to :{redir_port}");
-                        let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol tcp tcp dport {p} redirect to :{redir_port}");
-                        let _ = writeln!(s, "    {m} ip daddr @psw_chn return");
-                        let _ = writeln!(s, "    {m} ip daddr @psw_chn_dyn return");
-                        let _ = writeln!(s, "    {m} ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                    if let Some(ref p) = eff_ports {
+                        if use_fakedns {
+                            if do_v4 {
+                                let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol tcp redirect to :{redir_port}");
+                            }
+                            if do_v6 {
+                                let _ = writeln!(s, "    {m} ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto tcp redirect to :{redir_port}");
+                            }
+                        }
+                        if do_v4 {
+                            let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                            let _ = writeln!(s, "    {m} ip daddr @psw_proxy_dyn ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                            let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                            let _ = writeln!(s, "    {m} ip daddr @psw_chn return");
+                            let _ = writeln!(s, "    {m} ip daddr @psw_chn_dyn return");
+                            let _ = writeln!(s, "    {m} ip protocol tcp tcp dport {p} redirect to :{redir_port}");
+                        }
+                        if do_v6 {
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_proxy_dyn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{redir_port}");
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_gfw6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{redir_port}");
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_chn6 return");
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_chn_dyn6 return");
+                            let _ = writeln!(s, "    {m} meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{redir_port}");
+                        }
                     }
                     let _ = writeln!(s, "    {m} return");
                 }
@@ -114,6 +205,7 @@ fn write_acl_tproxy_rules(
     udp_ports: &Option<String>,
     redir_port: u16,
     use_fakedns: bool,
+    ipv6_tproxy: bool,
 ) {
     let do_tcp = effective_tcp_way == TcpProxyWay::Tproxy;
     for acl in acls.iter().filter(|a| a.enabled) {
@@ -121,64 +213,161 @@ fn write_acl_tproxy_rules(
         if mode.is_empty() || mode == "default" {
             continue;
         }
-        let tcp_p = acl.tcp_redir_ports.as_deref().and_then(format_ports_expr).or_else(|| tcp_ports.clone());
-        let udp_p = acl.udp_redir_ports.as_deref().and_then(format_ports_expr).or_else(|| udp_ports.clone());
+        let tcp_p = resolve_acl_ports(acl.tcp_redir_ports.as_deref(), tcp_ports);
+        let udp_p = resolve_acl_ports(acl.udp_redir_ports.as_deref(), udp_ports);
         for src in &acl.sources {
-            let Some(m) = acl_source_match_expr(src) else { continue };
+            let Some(m_typed) = acl_source_match_expr(src) else { continue };
+            let m = m_typed.expr();
+            let do_v4 = m_typed.allows_v4();
+            let do_v6 = m_typed.allows_v6() && ipv6_tproxy;
             match mode {
                 "disable" | "direct" => {
                     let _ = writeln!(s, "    {m} return");
                 }
                 "global" => {
                     if use_fakedns {
-                        if do_tcp {
-                            let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol tcp meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        if do_v4 {
+                            if do_tcp {
+                                let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol tcp meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            }
+                            let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol udp meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
                         }
-                        let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol udp meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        if do_v6 {
+                            if do_tcp {
+                                let _ = writeln!(s, "    {m} ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto tcp meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                            }
+                            let _ = writeln!(s, "    {m} ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto udp meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                        }
                     }
                     if do_tcp {
                         if let Some(ref p) = tcp_p {
-                            let _ = writeln!(s, "    {m} ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            if do_v4 {
+                                let _ = writeln!(s, "    {m} ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            }
+                            if do_v6 {
+                                let _ = writeln!(s, "    {m} meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                            }
                         }
                     }
                     if let Some(ref p) = udp_p {
-                        let _ = writeln!(s, "    {m} ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        if do_v4 {
+                            let _ = writeln!(s, "    {m} ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        }
+                        if do_v6 {
+                            let _ = writeln!(s, "    {m} meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                        }
                     }
                     let _ = writeln!(s, "    {m} return");
                 }
                 "gfwlist" => {
+                    if use_fakedns {
+                        if do_v4 {
+                            if do_tcp {
+                                let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol tcp meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            }
+                            let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol udp meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        }
+                        if do_v6 {
+                            if do_tcp {
+                                let _ = writeln!(s, "    {m} ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto tcp meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                            }
+                            let _ = writeln!(s, "    {m} ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto udp meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                        }
+                    }
                     if do_tcp {
                         if let Some(ref p) = tcp_p {
-                            let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
-                            let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            if do_v4 {
+                                let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                                let _ = writeln!(s, "    {m} ip daddr @psw_proxy_dyn ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                                let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            }
+                            if do_v6 {
+                                let _ = writeln!(s, "    {m} ip6 daddr @psw_proxy6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                                let _ = writeln!(s, "    {m} ip6 daddr @psw_proxy_dyn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                                let _ = writeln!(s, "    {m} ip6 daddr @psw_gfw6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                            }
                         }
                     }
                     if let Some(ref p) = udp_p {
-                        let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
-                        let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        if do_v4 {
+                            let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            let _ = writeln!(s, "    {m} ip daddr @psw_proxy_dyn ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        }
+                        if do_v6 {
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_proxy6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_proxy_dyn6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_gfw6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                        }
                     }
                     let _ = writeln!(s, "    {m} return");
                 }
                 "chn_whitelist" => {
+                    if use_fakedns {
+                        if do_v4 {
+                            if do_tcp {
+                                let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol tcp meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            }
+                            let _ = writeln!(s, "    {m} ip daddr 198.18.0.0/16 ip protocol udp meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        }
+                        if do_v6 {
+                            if do_tcp {
+                                let _ = writeln!(s, "    {m} ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto tcp meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                            }
+                            let _ = writeln!(s, "    {m} ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto udp meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                        }
+                    }
                     if do_tcp {
                         if let Some(ref p) = tcp_p {
-                            let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
-                            let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            if do_v4 {
+                                let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                                let _ = writeln!(s, "    {m} ip daddr @psw_proxy_dyn ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                                let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            }
+                            if do_v6 {
+                                let _ = writeln!(s, "    {m} ip6 daddr @psw_proxy6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                                let _ = writeln!(s, "    {m} ip6 daddr @psw_proxy_dyn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                                let _ = writeln!(s, "    {m} ip6 daddr @psw_gfw6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                            }
                         }
                     }
                     if let Some(ref p) = udp_p {
-                        let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
-                        let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        if do_v4 {
+                            let _ = writeln!(s, "    {m} ip daddr @psw_proxy ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            let _ = writeln!(s, "    {m} ip daddr @psw_proxy_dyn ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            let _ = writeln!(s, "    {m} ip daddr @psw_gfw ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        }
+                        if do_v6 {
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_proxy6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_proxy_dyn6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                            let _ = writeln!(s, "    {m} ip6 daddr @psw_gfw6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                        }
                     }
-                    let _ = writeln!(s, "    {m} ip daddr @psw_chn return");
-                    let _ = writeln!(s, "    {m} ip daddr @psw_chn_dyn return");
+                    if do_v4 {
+                        let _ = writeln!(s, "    {m} ip daddr @psw_chn return");
+                        let _ = writeln!(s, "    {m} ip daddr @psw_chn_dyn return");
+                    }
+                    if do_v6 {
+                        let _ = writeln!(s, "    {m} ip6 daddr @psw_chn6 return");
+                        let _ = writeln!(s, "    {m} ip6 daddr @psw_chn_dyn6 return");
+                    }
                     if do_tcp {
                         if let Some(ref p) = tcp_p {
-                            let _ = writeln!(s, "    {m} ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            if do_v4 {
+                                let _ = writeln!(s, "    {m} ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                            }
+                            if do_v6 {
+                                let _ = writeln!(s, "    {m} meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                            }
                         }
                     }
                     if let Some(ref p) = udp_p {
-                        let _ = writeln!(s, "    {m} ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        if do_v4 {
+                            let _ = writeln!(s, "    {m} ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{redir_port} accept");
+                        }
+                        if do_v6 {
+                            let _ = writeln!(s, "    {m} meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{redir_port} accept");
+                        }
                     }
                     let _ = writeln!(s, "    {m} return");
                 }
@@ -213,10 +402,17 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
     write_set(&mut s, "psw_chn", "ipv4_addr", true, &input.chnroute_ipv4);
     write_set(&mut s, "psw_chn6", "ipv6_addr", true, &input.chnroute_ipv6);
     write_set(&mut s, "psw_direct", "ipv4_addr", true, &input.direct_ipv4);
+    write_set(&mut s, "psw_direct6", "ipv6_addr", true, &input.direct_ipv6);
     write_set(&mut s, "psw_proxy", "ipv4_addr", true, &input.proxy_ipv4);
+    write_set(&mut s, "psw_proxy6", "ipv6_addr", true, &input.proxy_ipv6);
     write_set(&mut s, "psw_block", "ipv4_addr", true, &input.block_ipv4);
+    write_set(&mut s, "psw_block6", "ipv6_addr", true, &input.block_ipv6);
 
     // Dynamic sets populated by chinadns-ng / dnsmasq nftset (chinadns-ng >= 2024 requires interval+timeout flags)
+    let _ = writeln!(s, "  set psw_direct_dyn {{\n    type ipv4_addr\n    flags interval, timeout\n    timeout 2h\n    gc-interval 1h\n  }}");
+    let _ = writeln!(s, "  set psw_direct_dyn6 {{\n    type ipv6_addr\n    flags interval, timeout\n    timeout 2h\n    gc-interval 1h\n  }}");
+    let _ = writeln!(s, "  set psw_proxy_dyn {{\n    type ipv4_addr\n    flags interval, timeout\n    timeout 2h\n    gc-interval 1h\n  }}");
+    let _ = writeln!(s, "  set psw_proxy_dyn6 {{\n    type ipv6_addr\n    flags interval, timeout\n    timeout 2h\n    gc-interval 1h\n  }}");
     let _ = writeln!(s, "  set psw_gfw {{\n    type ipv4_addr\n    flags interval, timeout\n    timeout 2h\n    gc-interval 1h\n  }}");
     let _ = writeln!(s, "  set psw_gfw6 {{\n    type ipv6_addr\n    flags interval, timeout\n    timeout 2h\n    gc-interval 1h\n  }}");
     let _ = writeln!(s, "  set psw_chn_dyn {{\n    type ipv4_addr\n    flags interval, timeout\n    timeout 2h\n    gc-interval 1h\n  }}");
@@ -241,11 +437,19 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
         let _ = writeln!(buf, "    ip6 daddr @psw_lan6 return");
         let _ = writeln!(buf, "    ip daddr @psw_vps return");
         let _ = writeln!(buf, "    ip6 daddr @psw_vps6 return");
-        if proxy.use_block_list && !input.block_ipv4.is_empty() {
-            let _ = writeln!(buf, "    ip daddr @psw_block drop");
+        if proxy.use_block_list {
+            if !input.block_ipv4.is_empty() {
+                let _ = writeln!(buf, "    ip daddr @psw_block drop");
+            }
+            if !input.block_ipv6.is_empty() {
+                let _ = writeln!(buf, "    ip6 daddr @psw_block6 drop");
+            }
         }
         if proxy.use_direct_list {
             let _ = writeln!(buf, "    ip daddr @psw_direct return");
+            let _ = writeln!(buf, "    ip6 daddr @psw_direct6 return");
+            let _ = writeln!(buf, "    ip daddr @psw_direct_dyn return");
+            let _ = writeln!(buf, "    ip6 daddr @psw_direct_dyn6 return");
         }
         if let Some(ref p) = tcp_no_redir {
             let _ = writeln!(buf, "    tcp dport {p} return");
@@ -262,7 +466,7 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
         for acl in input.acls.iter().filter(|a| a.enabled && matches!(a.mode.as_str(), "disable" | "direct")) {
             for src in &acl.sources {
                 if let Some(m) = acl_source_match_expr(src) {
-                    let _ = writeln!(s, "    {m} return");
+                    let _ = writeln!(s, "    {} return", m.expr());
                 }
             }
         }
@@ -274,19 +478,27 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
     if input.effective_tcp_way == TcpProxyWay::Redirect && proxy.client_proxy {
         write_bypass(&mut s);
         if input.config.acl_enable {
-            write_acl_redirect_rules(&mut s, &input.acls, &tcp_ports_expr, input.redir_port, input.use_fakedns);
+            write_acl_redirect_rules(&mut s, &input.acls, &tcp_ports_expr, input.redir_port, input.use_fakedns, fwd.ipv6_tproxy);
         }
         if let Some(ref p) = tcp_ports_expr {
             if input.use_fakedns {
                 let _ = writeln!(s, "    ip daddr 198.18.0.0/16 ip protocol tcp redirect to :{}", input.redir_port);
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto tcp redirect to :{}", input.redir_port);
+                }
             }
             if proxy.use_proxy_list {
                 let _ = writeln!(s, "    ip daddr @psw_proxy ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip daddr @psw_proxy_dyn ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 daddr @psw_proxy6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
+                    let _ = writeln!(s, "    ip6 daddr @psw_proxy_dyn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
+                }
             }
             if proxy.use_gfw_list {
                 let _ = writeln!(s, "    ip daddr @psw_gfw ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
                 if fwd.ipv6_tproxy {
-                    let _ = writeln!(s, "    ip6 daddr @psw_gfw6 ip6 nexthdr tcp tcp dport {p} redirect to :{}", input.redir_port);
+                    let _ = writeln!(s, "    ip6 daddr @psw_gfw6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
                 }
             }
             if chn_direct {
@@ -296,11 +508,16 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
                 let _ = writeln!(s, "    ip6 daddr @psw_chn_dyn6 return");
             } else if chn_proxy {
                 let _ = writeln!(s, "    ip daddr @psw_chn ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip daddr @psw_chn_dyn ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 daddr @psw_chn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
+                    let _ = writeln!(s, "    ip6 daddr @psw_chn_dyn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
+                }
             }
             if tcp_default_proxy {
                 let _ = writeln!(s, "    ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
                 if fwd.ipv6_tproxy {
-                    let _ = writeln!(s, "    ip6 nexthdr tcp tcp dport {p} redirect to :{}", input.redir_port);
+                    let _ = writeln!(s, "    meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
                 }
             }
         }
@@ -320,14 +537,22 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
         if let Some(ref p) = tcp_ports_expr {
             if input.use_fakedns {
                 let _ = writeln!(s, "    ip daddr 198.18.0.0/16 ip protocol tcp redirect to :{}", input.redir_port);
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto tcp redirect to :{}", input.redir_port);
+                }
             }
             if proxy.use_proxy_list {
                 let _ = writeln!(s, "    ip daddr @psw_proxy ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip daddr @psw_proxy_dyn ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 daddr @psw_proxy6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
+                    let _ = writeln!(s, "    ip6 daddr @psw_proxy_dyn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
+                }
             }
             if proxy.use_gfw_list {
                 let _ = writeln!(s, "    ip daddr @psw_gfw ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
                 if fwd.ipv6_tproxy {
-                    let _ = writeln!(s, "    ip6 daddr @psw_gfw6 ip6 nexthdr tcp tcp dport {p} redirect to :{}", input.redir_port);
+                    let _ = writeln!(s, "    ip6 daddr @psw_gfw6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
                 }
             }
             if chn_direct {
@@ -337,11 +562,16 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
                 let _ = writeln!(s, "    ip6 daddr @psw_chn_dyn6 return");
             } else if chn_proxy {
                 let _ = writeln!(s, "    ip daddr @psw_chn ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
+                let _ = writeln!(s, "    ip daddr @psw_chn_dyn ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 daddr @psw_chn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
+                    let _ = writeln!(s, "    ip6 daddr @psw_chn_dyn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
+                }
             }
             if tcp_default_proxy {
                 let _ = writeln!(s, "    ip protocol tcp tcp dport {p} redirect to :{}", input.redir_port);
                 if fwd.ipv6_tproxy {
-                    let _ = writeln!(s, "    ip6 nexthdr tcp tcp dport {p} redirect to :{}", input.redir_port);
+                    let _ = writeln!(s, "    meta nfproto ipv6 meta l4proto tcp tcp dport {p} redirect to :{}", input.redir_port);
                 }
             }
         }
@@ -364,7 +594,7 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
         if fwd.ipv6_tproxy {
             let _ = writeln!(
                 s,
-                "    iif \"lo\" ip6 nexthdr tcp meta mark {TPROXY_MARK} tproxy ip6 to :{} accept",
+                "    iif \"lo\" meta nfproto ipv6 meta l4proto tcp meta mark {TPROXY_MARK} tproxy ip6 to :{} accept",
                 input.redir_port
             );
         }
@@ -377,7 +607,7 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
     if fwd.ipv6_tproxy {
         let _ = writeln!(
             s,
-            "    iif \"lo\" ip6 nexthdr udp meta mark {TPROXY_MARK} tproxy ip6 to :{} accept",
+            "    iif \"lo\" meta nfproto ipv6 meta l4proto udp meta mark {TPROXY_MARK} tproxy ip6 to :{} accept",
             input.redir_port
         );
     }
@@ -393,18 +623,8 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
                 &udp_ports_expr,
                 input.redir_port,
                 input.use_fakedns,
+                fwd.ipv6_tproxy,
             );
-        }
-
-        if let Some(ref dp) = tcp_drop {
-            if chn_direct {
-                let _ = writeln!(s, "    ip daddr != @psw_chn tcp dport {dp} drop");
-            }
-        }
-        if let Some(ref dp) = udp_drop {
-            if chn_direct {
-                let _ = writeln!(s, "    ip daddr != @psw_chn udp dport {dp} drop");
-            }
         }
 
         // FakeIP capture
@@ -415,12 +635,26 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
                     "    ip daddr 198.18.0.0/16 ip protocol tcp meta mark set {TPROXY_MARK} tproxy ip to :{} accept",
                     input.redir_port
                 );
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(
+                        s,
+                        "    ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto tcp meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                        input.redir_port
+                    );
+                }
             }
             let _ = writeln!(
                 s,
                 "    ip daddr 198.18.0.0/16 ip protocol udp meta mark set {TPROXY_MARK} tproxy ip to :{} accept",
                 input.redir_port
             );
+            if fwd.ipv6_tproxy {
+                let _ = writeln!(
+                    s,
+                    "    ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto udp meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                    input.redir_port
+                );
+            }
         }
 
         // Explicit proxy & gfw sets
@@ -432,6 +666,23 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
                         "    ip daddr @psw_proxy ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{} accept",
                         input.redir_port
                     );
+                    let _ = writeln!(
+                        s,
+                        "    ip daddr @psw_proxy_dyn ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{} accept",
+                        input.redir_port
+                    );
+                    if fwd.ipv6_tproxy {
+                        let _ = writeln!(
+                            s,
+                            "    ip6 daddr @psw_proxy6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                            input.redir_port
+                        );
+                        let _ = writeln!(
+                            s,
+                            "    ip6 daddr @psw_proxy_dyn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                            input.redir_port
+                        );
+                    }
                 }
                 if proxy.use_gfw_list {
                     let _ = writeln!(
@@ -439,6 +690,13 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
                         "    ip daddr @psw_gfw ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{} accept",
                         input.redir_port
                     );
+                    if fwd.ipv6_tproxy {
+                        let _ = writeln!(
+                            s,
+                            "    ip6 daddr @psw_gfw6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                            input.redir_port
+                        );
+                    }
                 }
             }
         }
@@ -449,6 +707,23 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
                     "    ip daddr @psw_proxy ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{} accept",
                     input.redir_port
                 );
+                let _ = writeln!(
+                    s,
+                    "    ip daddr @psw_proxy_dyn ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{} accept",
+                    input.redir_port
+                );
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(
+                        s,
+                        "    ip6 daddr @psw_proxy6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                        input.redir_port
+                    );
+                    let _ = writeln!(
+                        s,
+                        "    ip6 daddr @psw_proxy_dyn6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                        input.redir_port
+                    );
+                }
             }
             if proxy.use_gfw_list {
                 let _ = writeln!(
@@ -456,16 +731,88 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
                     "    ip daddr @psw_gfw ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{} accept",
                     input.redir_port
                 );
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(
+                        s,
+                        "    ip6 daddr @psw_gfw6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                        input.redir_port
+                    );
+                }
             }
         }
 
-        // CN bypass / proxy
+        // CN bypass / proxy (return-to-China preset)
         if chn_direct {
             let _ = writeln!(s, "    ip daddr @psw_chn return");
             let _ = writeln!(s, "    ip daddr @psw_chn_dyn return");
             if fwd.ipv6_tproxy {
                 let _ = writeln!(s, "    ip6 daddr @psw_chn6 return");
                 let _ = writeln!(s, "    ip6 daddr @psw_chn_dyn6 return");
+            }
+            // Drop configured proxy ports (e.g. QUIC UDP/443) ONLY AFTER static & dynamic CN bypass sets,
+            // strictly qualified by address family so IPv6 direct traffic is NEVER dropped when ipv6_tproxy=false.
+            if let Some(ref dp) = tcp_drop {
+                let _ = writeln!(s, "    ip protocol tcp tcp dport {dp} drop");
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    meta nfproto ipv6 meta l4proto tcp tcp dport {dp} drop");
+                }
+            }
+            if let Some(ref dp) = udp_drop {
+                let _ = writeln!(s, "    ip protocol udp udp dport {dp} drop");
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    meta nfproto ipv6 meta l4proto udp udp dport {dp} drop");
+                }
+            }
+        } else if chn_proxy {
+            if input.effective_tcp_way == TcpProxyWay::Tproxy {
+                if let Some(ref p) = tcp_ports_expr {
+                    let _ = writeln!(
+                        s,
+                        "    ip daddr @psw_chn ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{} accept",
+                        input.redir_port
+                    );
+                    let _ = writeln!(
+                        s,
+                        "    ip daddr @psw_chn_dyn ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{} accept",
+                        input.redir_port
+                    );
+                    if fwd.ipv6_tproxy {
+                        let _ = writeln!(
+                            s,
+                            "    ip6 daddr @psw_chn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                            input.redir_port
+                        );
+                        let _ = writeln!(
+                            s,
+                            "    ip6 daddr @psw_chn_dyn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                            input.redir_port
+                        );
+                    }
+                }
+            }
+            if let Some(ref p) = udp_ports_expr {
+                let _ = writeln!(
+                    s,
+                    "    ip daddr @psw_chn ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{} accept",
+                    input.redir_port
+                );
+                let _ = writeln!(
+                    s,
+                    "    ip daddr @psw_chn_dyn ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip to :{} accept",
+                    input.redir_port
+                );
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(
+                        s,
+                        "    ip6 daddr @psw_chn6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                        input.redir_port
+                    );
+                    let _ = writeln!(
+                        s,
+                        "    ip6 daddr @psw_chn_dyn6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                        input.redir_port
+                    );
+                }
             }
         }
 
@@ -480,7 +827,7 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
                 if fwd.ipv6_tproxy {
                     let _ = writeln!(
                         s,
-                        "    ip6 nexthdr tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                        "    meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
                         input.redir_port
                     );
                 }
@@ -496,7 +843,7 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
                 if fwd.ipv6_tproxy {
                     let _ = writeln!(
                         s,
-                        "    ip6 nexthdr udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
+                        "    meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} tproxy ip6 to :{} accept",
                         input.redir_port
                     );
                 }
@@ -515,25 +862,47 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
         if input.use_fakedns {
             if input.effective_tcp_way == TcpProxyWay::Tproxy {
                 let _ = writeln!(s, "    ip daddr 198.18.0.0/16 ip protocol tcp meta mark set {TPROXY_MARK} return");
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto tcp meta mark set {TPROXY_MARK} return");
+                }
             }
             let _ = writeln!(s, "    ip daddr 198.18.0.0/16 ip protocol udp meta mark set {TPROXY_MARK} return");
+            if fwd.ipv6_tproxy {
+                let _ = writeln!(s, "    ip6 daddr 2001:2::/48 meta nfproto ipv6 meta l4proto udp meta mark set {TPROXY_MARK} return");
+            }
         }
         if input.effective_tcp_way == TcpProxyWay::Tproxy {
             if let Some(ref p) = tcp_ports_expr {
                 if proxy.use_proxy_list {
                     let _ = writeln!(s, "    ip daddr @psw_proxy ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
+                    let _ = writeln!(s, "    ip daddr @psw_proxy_dyn ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
+                    if fwd.ipv6_tproxy {
+                        let _ = writeln!(s, "    ip6 daddr @psw_proxy6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
+                        let _ = writeln!(s, "    ip6 daddr @psw_proxy_dyn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
+                    }
                 }
                 if proxy.use_gfw_list {
                     let _ = writeln!(s, "    ip daddr @psw_gfw ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
+                    if fwd.ipv6_tproxy {
+                        let _ = writeln!(s, "    ip6 daddr @psw_gfw6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
+                    }
                 }
             }
         }
         if let Some(ref p) = udp_ports_expr {
             if proxy.use_proxy_list {
                 let _ = writeln!(s, "    ip daddr @psw_proxy ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} return");
+                let _ = writeln!(s, "    ip daddr @psw_proxy_dyn ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} return");
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 daddr @psw_proxy6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} return");
+                    let _ = writeln!(s, "    ip6 daddr @psw_proxy_dyn6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} return");
+                }
             }
             if proxy.use_gfw_list {
                 let _ = writeln!(s, "    ip daddr @psw_gfw ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} return");
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 daddr @psw_gfw6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} return");
+                }
             }
         }
         if chn_direct {
@@ -543,12 +912,31 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
                 let _ = writeln!(s, "    ip6 daddr @psw_chn6 return");
                 let _ = writeln!(s, "    ip6 daddr @psw_chn_dyn6 return");
             }
+        } else if chn_proxy {
+            if input.effective_tcp_way == TcpProxyWay::Tproxy {
+                if let Some(ref p) = tcp_ports_expr {
+                    let _ = writeln!(s, "    ip daddr @psw_chn ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
+                    let _ = writeln!(s, "    ip daddr @psw_chn_dyn ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
+                    if fwd.ipv6_tproxy {
+                        let _ = writeln!(s, "    ip6 daddr @psw_chn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
+                        let _ = writeln!(s, "    ip6 daddr @psw_chn_dyn6 meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
+                    }
+                }
+            }
+            if let Some(ref p) = udp_ports_expr {
+                let _ = writeln!(s, "    ip daddr @psw_chn ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} return");
+                let _ = writeln!(s, "    ip daddr @psw_chn_dyn ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} return");
+                if fwd.ipv6_tproxy {
+                    let _ = writeln!(s, "    ip6 daddr @psw_chn6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} return");
+                    let _ = writeln!(s, "    ip6 daddr @psw_chn_dyn6 meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} return");
+                }
+            }
         }
         if input.effective_tcp_way == TcpProxyWay::Tproxy && tcp_default_proxy {
             if let Some(ref p) = tcp_ports_expr {
                 let _ = writeln!(s, "    ip protocol tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
                 if fwd.ipv6_tproxy {
-                    let _ = writeln!(s, "    ip6 nexthdr tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
+                    let _ = writeln!(s, "    meta nfproto ipv6 meta l4proto tcp tcp dport {p} meta mark set {TPROXY_MARK} return");
                 }
             }
         }
@@ -556,7 +944,7 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
             if let Some(ref p) = udp_ports_expr {
                 let _ = writeln!(s, "    ip protocol udp udp dport {p} meta mark set {TPROXY_MARK} return");
                 if fwd.ipv6_tproxy {
-                    let _ = writeln!(s, "    ip6 nexthdr udp udp dport {p} meta mark set {TPROXY_MARK} return");
+                    let _ = writeln!(s, "    meta nfproto ipv6 meta l4proto udp udp dport {p} meta mark set {TPROXY_MARK} return");
                 }
             }
         }
@@ -567,91 +955,368 @@ pub fn render_nft_script(input: &NftRenderInput) -> String {
     s
 }
 
-/// Apply rendered nftables script atomically via `nft -f` and install TProxy policy routing.
-pub fn apply_nft(script_path: &Path, ipv6_tproxy: bool) -> Result<(), NetError> {
-    let out = Command::new("nft")
-        .args(["-f", &script_path.display().to_string()])
-        .output()?;
+/// Ownership record of the exact network resources installed by PassWall-RS.
+/// Teardown only deletes resources recorded as owned here, never touching
+/// routes/rules belonging to other services or issuing commands when nothing was applied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedNetwork {
+    pub route_table: u32,
+    pub nft_table_created: bool,
+    pub v4_rule_added: bool,
+    pub v4_route_added: bool,
+    pub v6_rule_added: bool,
+    pub v6_route_added: bool,
+}
+
+impl AppliedNetwork {
+    pub fn has_any(&self) -> bool {
+        self.nft_table_created
+            || self.v4_rule_added
+            || self.v4_route_added
+            || self.v6_rule_added
+            || self.v6_route_added
+    }
+}
+
+/// Build the exact reverse-order teardown commands for the recorded `AppliedNetwork`.
+/// Never flushes an entire routing table and never emits commands for unowned resources.
+pub fn build_teardown_commands_for_applied(applied: &AppliedNetwork) -> Vec<(&'static str, Vec<String>)> {
+    let mut cmds = Vec::new();
+    let tbl = applied.route_table.to_string();
+    let valid_tbl = applied.route_table != 0 && !matches!(applied.route_table, 253 | 254 | 255);
+    if valid_tbl && applied.v6_route_added {
+        cmds.push((
+            "ip",
+            vec![
+                "-6".into(),
+                "route".into(),
+                "del".into(),
+                "local".into(),
+                "::/0".into(),
+                "dev".into(),
+                "lo".into(),
+                "table".into(),
+                tbl.clone(),
+            ],
+        ));
+    }
+    if valid_tbl && applied.v6_rule_added {
+        cmds.push((
+            "ip",
+            vec![
+                "-6".into(),
+                "rule".into(),
+                "del".into(),
+                "fwmark".into(),
+                TPROXY_MARK.into(),
+                "lookup".into(),
+                tbl.clone(),
+            ],
+        ));
+    }
+    if valid_tbl && applied.v4_route_added {
+        cmds.push((
+            "ip",
+            vec![
+                "route".into(),
+                "del".into(),
+                "local".into(),
+                "0.0.0.0/0".into(),
+                "dev".into(),
+                "lo".into(),
+                "table".into(),
+                tbl.clone(),
+            ],
+        ));
+    }
+    if valid_tbl && applied.v4_rule_added {
+        cmds.push((
+            "ip",
+            vec![
+                "rule".into(),
+                "del".into(),
+                "fwmark".into(),
+                TPROXY_MARK.into(),
+                "lookup".into(),
+                tbl,
+            ],
+        ));
+    }
+    if applied.nft_table_created {
+        cmds.push((
+            "nft",
+            vec!["delete".into(), "table".into(), "inet".into(), NFT_TABLE.into()],
+        ));
+    }
+    cmds
+}
+
+/// Build the full PassWall-RS teardown command sequence for a given `route_table`.
+/// Only removes PassWall-RS's own nft table, fwmark policy rules, and local-lo TProxy routes;
+/// never flushes the entire routing table.
+pub fn build_teardown_commands(route_table: u32) -> Vec<(&'static str, Vec<String>)> {
+    build_teardown_commands_for_applied(&AppliedNetwork {
+        route_table,
+        nft_table_created: true,
+        v4_rule_added: true,
+        v4_route_added: true,
+        v6_rule_added: true,
+        v6_route_added: true,
+    })
+}
+
+fn default_cmd_runner(bin: &str, args: &[&str]) -> Result<(), NetError> {
+    let out = Command::new(bin).args(args).output()?;
     if !out.status.success() {
         return Err(NetError::CommandFailed {
-            cmd: format!("nft -f {}", script_path.display()),
+            cmd: format!("{bin} {}", args.join(" ")),
             stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
         });
-    }
-
-    // Install IPv4 TProxy policy route (idempotent)
-    let _ = Command::new("ip")
-        .args(["rule", "del", "fwmark", TPROXY_MARK, "lookup", ROUTE_TABLE])
-        .status();
-    let r = Command::new("ip")
-        .args(["rule", "add", "fwmark", TPROXY_MARK, "lookup", ROUTE_TABLE])
-        .output()?;
-    if !r.status.success() {
-        return Err(NetError::CommandFailed {
-            cmd: "ip rule add fwmark".into(),
-            stderr: String::from_utf8_lossy(&r.stderr).trim().to_string(),
-        });
-    }
-    let rt = Command::new("ip")
-        .args(["route", "replace", "local", "0.0.0.0/0", "dev", "lo", "table", ROUTE_TABLE])
-        .output()?;
-    if !rt.status.success() {
-        return Err(NetError::CommandFailed {
-            cmd: "ip route replace local".into(),
-            stderr: String::from_utf8_lossy(&rt.stderr).trim().to_string(),
-        });
-    }
-
-    if ipv6_tproxy {
-        let _ = Command::new("ip")
-            .args(["-6", "rule", "del", "fwmark", TPROXY_MARK, "lookup", ROUTE_TABLE])
-            .status();
-        let _ = Command::new("ip")
-            .args(["-6", "rule", "add", "fwmark", TPROXY_MARK, "lookup", ROUTE_TABLE])
-            .status();
-        let _ = Command::new("ip")
-            .args(["-6", "route", "replace", "local", "::/0", "dev", "lo", "table", ROUTE_TABLE])
-            .status();
     }
     Ok(())
 }
 
-/// Tear down `inet passwall_rs` table and policy routes cleanly.
-pub fn teardown_nft() {
-    let _ = Command::new("nft")
-        .args(["delete", "table", "inet", NFT_TABLE])
-        .status();
-    let _ = Command::new("ip")
-        .args(["rule", "del", "fwmark", TPROXY_MARK, "lookup", ROUTE_TABLE])
-        .status();
-    let _ = Command::new("ip")
-        .args(["route", "flush", "table", ROUTE_TABLE])
-        .status();
-    let _ = Command::new("ip")
-        .args(["-6", "rule", "del", "fwmark", TPROXY_MARK, "lookup", ROUTE_TABLE])
-        .status();
-    let _ = Command::new("ip")
-        .args(["-6", "route", "flush", "table", ROUTE_TABLE])
-        .status();
+/// Apply rendered nftables script and policy routing using an injectable command runner.
+/// Handles both command spawn I/O errors (e.g. missing binary) and non-zero exit statuses
+/// by rolling back every resource already created in reverse order.
+pub fn apply_nft_with_runner<F>(
+    script_path: &Path,
+    ipv6_tproxy: bool,
+    route_table: u32,
+    mut run: F,
+) -> Result<AppliedNetwork, NetError>
+where
+    F: FnMut(&str, &[&str]) -> Result<(), NetError>,
+{
+    if route_table == 0 || matches!(route_table, 253 | 254 | 255) {
+        return Err(NetError::Conflict(format!(
+            "Invalid policy routing table {route_table}"
+        )));
+    }
+    let tbl = route_table.to_string();
+    let script_str = script_path.display().to_string();
+    let mut applied = AppliedNetwork {
+        route_table,
+        nft_table_created: false,
+        v4_rule_added: false,
+        v4_route_added: false,
+        v6_rule_added: false,
+        v6_route_added: false,
+    };
+
+    let rollback_or_err = |cause: NetError, a: &AppliedNetwork, runner: &mut F| -> NetError {
+        let td = teardown_applied_with_runner(a, runner);
+        if td.is_clean() {
+            cause
+        } else {
+            NetError::ApplyRollbackIncomplete {
+                cause: cause.to_string(),
+                remaining: td.remaining,
+                teardown_errors: td.errors,
+            }
+        }
+    };
+
+    run("nft", &["-f", &script_str])?;
+    applied.nft_table_created = true;
+
+    // Best-effort dedupe of our own fwmark rule before adding
+    let _ = run("ip", &["rule", "del", "fwmark", TPROXY_MARK, "lookup", &tbl]);
+    if let Err(e) = run("ip", &["rule", "add", "fwmark", TPROXY_MARK, "lookup", &tbl]) {
+        return Err(rollback_or_err(e, &applied, &mut run));
+    }
+    applied.v4_rule_added = true;
+
+    if let Err(e) = run(
+        "ip",
+        &["route", "replace", "local", "0.0.0.0/0", "dev", "lo", "table", &tbl],
+    ) {
+        return Err(rollback_or_err(e, &applied, &mut run));
+    }
+    applied.v4_route_added = true;
+
+    if ipv6_tproxy {
+        let _ = run(
+            "ip",
+            &["-6", "rule", "del", "fwmark", TPROXY_MARK, "lookup", &tbl],
+        );
+        if let Err(e) = run(
+            "ip",
+            &["-6", "rule", "add", "fwmark", TPROXY_MARK, "lookup", &tbl],
+        ) {
+            return Err(rollback_or_err(e, &applied, &mut run));
+        }
+        applied.v6_rule_added = true;
+
+        if let Err(e) = run(
+            "ip",
+            &["-6", "route", "replace", "local", "::/0", "dev", "lo", "table", &tbl],
+        ) {
+            return Err(rollback_or_err(e, &applied, &mut run));
+        }
+        applied.v6_route_added = true;
+    }
+
+    Ok(applied)
+}
+
+/// Apply rendered nftables script atomically via `nft -f` and install TProxy policy routing.
+/// Checks both IPv4 and IPv6 command execution/exit status and rolls back any partial changes on error.
+pub fn apply_nft(
+    script_path: &Path,
+    ipv6_tproxy: bool,
+    route_table: u32,
+) -> Result<AppliedNetwork, NetError> {
+    apply_nft_with_runner(script_path, ipv6_tproxy, route_table, default_cmd_runner)
+}
+
+/// Result of tearing down owned network resources.
+/// Tracks which items were removed or confirmed absent, and retains any failed/unverified items
+/// in `remaining` so callers can keep the ownership marker and allow safe retry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeardownReport {
+    pub remaining: AppliedNetwork,
+    pub errors: Vec<String>,
+    pub cleaned_count: usize,
+    pub not_found_count: usize,
+}
+
+impl TeardownReport {
+    pub fn is_clean(&self) -> bool {
+        !self.remaining.has_any() && self.errors.is_empty()
+    }
+}
+
+fn is_already_absent_stderr(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("no such file or directory")
+        || lower.contains("no such process")
+        || lower.contains("does not exist")
+        || lower.contains("not found")
+}
+
+/// Tear down only the exact network resources recorded in `applied` (in reverse creation order)
+/// using an injectable command runner. Only removes resources that succeeded or were confirmed
+/// absent; retains failed/unverified resources in `TeardownReport::remaining`.
+pub fn teardown_applied_with_runner<F>(applied: &AppliedNetwork, mut run: F) -> TeardownReport
+where
+    F: FnMut(&str, &[&str]) -> Result<(), NetError>,
+{
+    let mut remaining = applied.clone();
+    let mut errors = Vec::new();
+    let mut cleaned_count = 0usize;
+    let mut not_found_count = 0usize;
+
+    if !applied.has_any() {
+        return TeardownReport {
+            remaining,
+            errors,
+            cleaned_count,
+            not_found_count,
+        };
+    }
+
+    let tbl = applied.route_table.to_string();
+    let valid_tbl = applied.route_table != 0 && !matches!(applied.route_table, 253 | 254 | 255);
+
+    let mut run_step = |flag: &mut bool, bin: &str, args: &[&str]| {
+        if !*flag {
+            return;
+        }
+        match run(bin, args) {
+            Ok(()) => {
+                *flag = false;
+                cleaned_count += 1;
+            }
+            Err(NetError::CommandFailed { stderr, .. }) if is_already_absent_stderr(&stderr) => {
+                *flag = false;
+                not_found_count += 1;
+            }
+            Err(e) => {
+                errors.push(format!("{bin} {}: {e}", args.join(" ")));
+            }
+        }
+    };
+
+    if valid_tbl {
+        run_step(
+            &mut remaining.v6_route_added,
+            "ip",
+            &["-6", "route", "del", "local", "::/0", "dev", "lo", "table", &tbl],
+        );
+        run_step(
+            &mut remaining.v6_rule_added,
+            "ip",
+            &["-6", "rule", "del", "fwmark", TPROXY_MARK, "lookup", &tbl],
+        );
+        run_step(
+            &mut remaining.v4_route_added,
+            "ip",
+            &["route", "del", "local", "0.0.0.0/0", "dev", "lo", "table", &tbl],
+        );
+        run_step(
+            &mut remaining.v4_rule_added,
+            "ip",
+            &["rule", "del", "fwmark", TPROXY_MARK, "lookup", &tbl],
+        );
+    } else {
+        remaining.v6_route_added = false;
+        remaining.v6_rule_added = false;
+        remaining.v4_route_added = false;
+        remaining.v4_rule_added = false;
+    }
+
+    run_step(
+        &mut remaining.nft_table_created,
+        "nft",
+        &["delete", "table", "inet", NFT_TABLE],
+    );
+
+    TeardownReport {
+        remaining,
+        errors,
+        cleaned_count,
+        not_found_count,
+    }
+}
+
+/// Tear down only the exact network resources recorded in `applied` (in reverse creation order).
+pub fn teardown_applied(applied: &AppliedNetwork) -> TeardownReport {
+    teardown_applied_with_runner(applied, default_cmd_runner)
+}
+
+/// Tear down `inet passwall_rs` table and PassWall-RS policy routes cleanly
+/// without flushing unrelated routes in `route_table`.
+pub fn teardown_nft(route_table: u32) {
+    if route_table == 0 || matches!(route_table, 253 | 254 | 255) {
+        let _ = Command::new("nft")
+            .args(["delete", "table", "inet", NFT_TABLE])
+            .status();
+        return;
+    }
+    for (bin, args) in build_teardown_commands(route_table) {
+        let _ = Command::new(bin).args(&args).status();
+    }
 }
 
 pub fn load_ip_list_file(path: &Path, ipv6: bool) -> Vec<String> {
     let Ok(text) = fs::read_to_string(path) else {
         return Vec::new();
     };
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .filter(|l| {
-            let base = l.split('/').next().unwrap_or("");
-            match base.parse::<IpAddr>() {
-                Ok(IpAddr::V4(_)) => !ipv6,
-                Ok(IpAddr::V6(_)) => ipv6,
-                Err(_) => false,
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
+            continue;
+        }
+        if let Some(norm) = parse_strict_cidr(trimmed, ipv6) {
+            if seen.insert(norm.clone()) {
+                out.push(norm);
             }
-        })
-        .map(str::to_string)
-        .collect()
+        }
+    }
+    out
 }
 
 pub fn resolve_hosts_to_ips(hosts: &[String]) -> (Vec<String>, Vec<String>) {
